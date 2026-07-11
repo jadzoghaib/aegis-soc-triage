@@ -33,6 +33,8 @@ def list_workflows() -> list[dict]:
 
 
 def list_executions(workflow_id: str | None = None, limit: int = 30) -> list[dict]:
+    # n8n's /executions list omits the workflow name, so resolve it from /workflows.
+    names = {w["id"]: w["name"] for w in list_workflows()}
     params: dict = {"limit": min(limit, 100)}
     if workflow_id:
         params["workflowId"] = workflow_id
@@ -41,15 +43,16 @@ def list_executions(workflow_id: str | None = None, limit: int = 30) -> list[dic
         r.raise_for_status()
         out = []
         for e in r.json().get("data", []):
+            wid = e.get("workflowId")
             out.append({
                 "id": e["id"],
-                "workflow_id": e.get("workflowId"),
-                "workflow_name": e.get("workflowData", {}).get("name"),
+                "workflow_id": wid,
+                "workflow_name": e.get("workflowData", {}).get("name") or names.get(wid, wid),
                 "status": e.get("status"),
                 "mode": e.get("mode"),
                 "started_at": e.get("startedAt"),
                 "stopped_at": e.get("stoppedAt"),
-                "url": f"{N8N_BASE_URL}/workflow/{e.get('workflowId')}/executions/{e['id']}",
+                "url": f"{N8N_BASE_URL}/workflow/{wid}/executions/{e['id']}",
             })
         return out
 

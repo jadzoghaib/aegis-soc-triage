@@ -28,14 +28,18 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent.parent
 WF_DIR = ROOT / "n8n" / "workflows"
 
-# (file, placeholder this workflow's id fills, activate?)
+# (file, placeholder this workflow's id fills)
+# Order is dependency order (leaves first). In n8n 2.x every workflow — including
+# Execute Workflow sub-workflows — must be *activated* to be published, or a
+# parent that references it cannot itself be published. So we activate all of
+# them, leaves before parents.
 ORDER = [
-    ("aegis-enrich-indicator.json", "__WF_ENRICH__", False),
-    ("aegis-containment.json", "__WF_CONTAINMENT__", False),
-    ("aegis-triage-incident.json", "__WF_TRIAGE__", False),
-    ("aegis-correlate.json", "__WF_CORRELATE__", False),
-    ("aegis-ingest-alert.json", None, True),
-    ("aegis-daily-digest.json", None, True),
+    ("aegis-enrich-indicator.json", "__WF_ENRICH__"),
+    ("aegis-containment.json", "__WF_CONTAINMENT__"),
+    ("aegis-triage-incident.json", "__WF_TRIAGE__"),
+    ("aegis-correlate.json", "__WF_CORRELATE__"),
+    ("aegis-ingest-alert.json", None),
+    ("aegis-daily-digest.json", None),
 ]
 
 
@@ -65,7 +69,8 @@ def main() -> int:
             break
 
     ids: dict[str, str] = {}
-    for fname, placeholder, activate in ORDER:
+    created_ids: list[str] = []
+    for fname, placeholder in ORDER:
         raw = (WF_DIR / fname).read_text(encoding="utf-8")
         for ph, wid in ids.items():
             raw = raw.replace(ph, wid)
@@ -84,15 +89,16 @@ def main() -> int:
             print(f"FAILED {action} {spec['name']}: HTTP {r.status_code} {r.text[:400]}")
             return 1
         wid = r.json()["id"]
+        created_ids.append(wid)
         if placeholder:
             ids[placeholder] = wid
+        print(f"{action:8s} {spec['name']:28s} id={wid}")
 
-        if activate:
-            ra = client.post(f"/workflows/{wid}/activate")
-            act = "activated" if ra.status_code < 300 else f"ACTIVATION FAILED: {ra.text[:200]}"
-        else:
-            act = "sub-workflow (no activation needed)"
-        print(f"{action:8s} {spec['name']:28s} id={wid}  {act}")
+    # Activate (= publish) every workflow, leaves first so parents can reference them.
+    print()
+    for wid in created_ids:
+        ra = client.post(f"/workflows/{wid}/activate")
+        print(f"activate {wid}: {'ok' if ra.status_code < 300 else 'FAILED ' + ra.text[:160]}")
 
     print(f"\nIngest webhook base: {base}/webhook/aegis-ingest/<source>")
     print("Sources: ids | cloud_audit | phishing | endpoint")

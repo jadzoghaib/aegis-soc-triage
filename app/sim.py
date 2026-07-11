@@ -15,6 +15,8 @@ import httpx
 
 SCENARIOS_PATH = Path(__file__).resolve().parent.parent / "data" / "scenarios.json"
 N8N_BASE_URL = os.getenv("N8N_BASE_URL", "http://localhost:5678").rstrip("/")
+# Static webhook path; source travels as a query param so the raw sensor payload
+# stays untouched (n8n's production router matches static paths, not :params).
 INGEST_PATH = "/webhook/aegis-ingest"
 
 
@@ -36,7 +38,7 @@ def _run(scenario_name: str, steps: list[dict], results: list[dict]) -> None:
             wait = step["delay_s"] - (time.monotonic() - start)
             if wait > 0:
                 time.sleep(wait)
-            url = f"{N8N_BASE_URL}{INGEST_PATH}/{step['source']}"
+            url = f"{N8N_BASE_URL}{INGEST_PATH}?source={step['source']}"
             try:
                 r = client.post(url, json=_fill_now(step["payload"]))
                 results.append({"source": step["source"], "status": r.status_code})
@@ -57,5 +59,5 @@ def fire_scenario(scenario_name: str) -> dict:
         "title": scenarios[scenario_name]["title"],
         "steps": len(steps),
         "note": "firing asynchronously at the n8n ingest webhook",
-        "target": f"{N8N_BASE_URL}{INGEST_PATH}/<source>",
+        "target": f"{N8N_BASE_URL}{INGEST_PATH}?source=<source>",
     }
