@@ -1,0 +1,37 @@
+{
+  "_meta": {
+    "name": "Aegis offline intel pack",
+    "note": "Curated local dataset used when live threat-intel APIs are unavailable or unconfigured. IPs are RFC 5737 documentation ranges; hashes include the EICAR test file. Verdicts produced from this pack carry source='offline-pack' so provenance stays honest.",
+    "generated": "2026-07-11"
+  },
+  "ip": {
+    "203.0.113.66":  {"malicious": true,  "score": 92, "tags": ["botnet-c2", "cobalt-strike"], "last_report": "2026-07-04"},
+    "203.0.113.99":  {"malicious": true,  "score": 88, "tags": ["ssh-bruteforce", "scanner"],  "last_report": "2026-07-08"},
+    "198.51.100.23": {"malicious": true,  "score": 95, "tags": ["ransomware-infra", "lockbit-affiliate"], "last_report": "2026-07-01"},
+    "198.51.100.77": {"malicious": true,  "score": 71, "tags": ["tor-exit"], "last_report": "2026-06-28"},
+    "192.0.2.146":   {"malicious": true,  "score": 84, "tags": ["phishing-hosting", "bulletproof"], "last_report": "2026-07-09"},
+    "192.0.2.201":   {"malicious": false, "score": 12, "tags": ["cdn"], "last_report": "2026-05-15"},
+    "203.0.113.5":   {"malicious": false, "score": 4,  "tags": ["saas-provider"], "last_report": "2026-04-02"}
+  },
+  "domain": {
+    "invoice-secure-portal.example":   {"malicious": true,  "score": 90, "tags": ["phishing", "credential-harvesting"], "last_report": "2026-07-10"},
+    "cdn-updates-cache.example":       {"malicious": true,  "score": 86, "tags": ["malware-distribution", "fake-update"], "last_report": "2026-07-06"},
+    "mail-relay-eu7.example":          {"malicious": true,  "score": 78, "tags": ["spam-infra", "bec"], "last_report": "2026-07-03"},
+    "corp-sso-verify.example":         {"malicious": true,  "score": 94, "tags": ["phishing", "aitm-kit"], "last_report": "2026-07-11"},
+    "pkg-mirror.example":              {"malicious": false, "score": 8,  "tags": ["mirror"], "last_report": "2026-03-20"}
+  },
+  "hash": {
+    "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f": {"malicious": true, "score": 100, "tags": ["eicar-test-file"], "family": "EICAR-Test", "last_report": "2026-07-01"},
+    "44d88612fea8a8f36de82e1278abb02f6b3f19f83c9d2f43e9f0d3d3f8f8b1aa": {"malicious": true, "score": 91,  "tags": ["stealer", "infostealer"], "family": "RedLine-variant", "last_report": "2026-07-07"},
+    "9f2c6a41d5e88f0d0f3a7c2be1b9455fbb1c9f30aa17c9db41e0b5a2f6f7c3de": {"malicious": true, "score": 89,  "tags": ["loader"], "family": "Bumblebee-variant", "last_report": "2026-06-30"},
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": {"malicious": false,"score": 0,   "tags": ["empty-file"], "family": null, "last_report": "2026-01-01"}
+  },
+  "email": {
+    "billing@invoice-secure-portal.example": {"malicious": true, "score": 90, "tags": ["phishing-sender"], "last_report": "2026-07-10"},
+    "it-support@corp-sso-verify.example":    {"malicious": true, "score": 93, "tags": ["phishing-sender", "brand-impersonation"], "last_report": "2026-07-11"}
+  },
+  "url": {
+    "https://corp-sso-verify.example/login": {"malicious": true, "score": 94, "tags": ["credential-harvesting"], "last_report": "2026-07-11"},
+    "https://cdn-updates-cache.example/flashupdate.msi": {"malicious": true, "score": 88, "tags": ["malware-download"], "last_report": "2026-07-06"}
+  }
+}

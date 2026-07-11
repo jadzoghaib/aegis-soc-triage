@@ -1,0 +1,189 @@
+{
+  "name": "aegis/correlate",
+  "settings": { "executionOrder": "v1" },
+  "nodes": [
+    {
+      "id": "trg-corr",
+      "name": "When called by parent workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [-200, 300],
+      "parameters": {}
+    },
+    {
+      "id": "http-ctx",
+      "name": "Fetch correlation context",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [20, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/correlation/context?alert_id={{ $json.alert_id }}",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "options": {}
+      }
+    },
+    {
+      "id": "code-decide",
+      "name": "Decide: attach, create, or noise",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Correlation policy, visible on the canvas:\n// 1. attach to an open incident sharing an indicator (strongest link),\n// 2. else attach to an open incident on the same asset,\n// 3. else create a new incident — but only if the alert warrants one\n//    (hot indicator, high-signal rule, or the source claimed high severity).\n// Low-signal standalone alerts stay alerts. Not everything is an incident.\nconst ctx = $json;\nconst alert = ctx.alert;\nconst inds = ctx.indicators || [];\nconst maxRep = Math.max(0, ...inds.map(i => i.reputation == null ? 0 : i.reputation));\nconst HIGH_SIGNAL = ['C2_BEACON_DETECTED','MALWARE_EXECUTION','MALICIOUS_ATTACHMENT','SHADOW_COPY_DELETE','MASS_FILE_ENCRYPT','S3_EXFIL_EXTERNAL','S3_MASS_DOWNLOAD','IAM_POLICY_ESCALATION','DISABLED_LOGGING','CREDENTIAL_PHISH_CLICK','LATERAL_SMB_ADMIN','PERSISTENCE_RUNKEY'];\nlet best = null, basis = null;\nfor (const c of ctx.candidates || []) {\n  if ((c.shared_indicators || []).length > 0) { best = c; basis = { shared_indicators: c.shared_indicators.map(s => s.value) }; break; }\n}\nif (!best) for (const c of ctx.candidates || []) {\n  if (c.same_asset) { best = c; basis = { same_asset: ctx.asset ? ctx.asset.identifier : null }; break; }\n}\nif (best) return [{ json: { route: 'attach', incident_id: best.id, alert_id: alert.id, basis } }];\nconst warrants = maxRep >= 50 || HIGH_SIGNAL.includes(alert.rule_name) || alert.severity_hint === 'high';\nif (!warrants) return [{ json: { route: 'noise', alert_id: alert.id } }];\nconst anchor = ctx.asset ? ctx.asset.identifier : (inds[0] ? inds[0].value : alert.source);\nreturn [{ json: { route: 'create', alert_id: alert.id, title: `${alert.rule_name.replace(/_/g, ' ')} — ${anchor}`, basis: { seed_alert: alert.alert_uid, max_indicator_reputation: maxRep } } }];"
+      }
+    },
+    {
+      "id": "if-attach",
+      "name": "Attach to existing incident?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [460, 300],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.route }}",
+              "rightValue": "attach",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-attach",
+      "name": "Attach alert to incident",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 160],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/incidents/{{ $json.incident_id }}/attach",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ alert_id: $json.alert_id, basis: $json.basis, workflow: 'aegis/correlate', execution_id: $execution.id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "if-create",
+      "name": "Create new incident?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [680, 440],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.route }}",
+              "rightValue": "create",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-create",
+      "name": "Create incident",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 340],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/incidents",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ title: $json.title, alert_ids: [$json.alert_id], basis: $json.basis, workflow: 'aegis/correlate', execution_id: $execution.id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "noop-noise",
+      "name": "Standalone low-signal alert",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [900, 560],
+      "parameters": {}
+    },
+    {
+      "id": "code-prep-attach",
+      "name": "Prep triage input (attached)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 160],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { incident_id: $json.incident_id } }];"
+      }
+    },
+    {
+      "id": "code-prep-create",
+      "name": "Prep triage input (created)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 340],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { incident_id: $json.id } }];"
+      }
+    },
+    {
+      "id": "exec-triage",
+      "name": "Triage incident (sub-workflow)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [1340, 250],
+      "parameters": {
+        "workflowId": { "__rl": true, "value": "__WF_TRIAGE__", "mode": "id" },
+        "workflowInputs": { "mappingMode": "autoMapInputData", "value": {}, "matchingColumns": [], "schema": [] },
+        "options": { "waitForSubWorkflow": true }
+      }
+    }
+  ],
+  "connections": {
+    "When called by parent workflow": { "main": [[{ "node": "Fetch correlation context", "type": "main", "index": 0 }]] },
+    "Fetch correlation context": { "main": [[{ "node": "Decide: attach, create, or noise", "type": "main", "index": 0 }]] },
+    "Decide: attach, create, or noise": { "main": [[{ "node": "Attach to existing incident?", "type": "main", "index": 0 }]] },
+    "Attach to existing incident?": {
+      "main": [
+        [{ "node": "Attach alert to incident", "type": "main", "index": 0 }],
+        [{ "node": "Create new incident?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Attach alert to incident": { "main": [[{ "node": "Prep triage input (attached)", "type": "main", "index": 0 }]] },
+    "Prep triage input (attached)": { "main": [[{ "node": "Triage incident (sub-workflow)", "type": "main", "index": 0 }]] },
+    "Create new incident?": {
+      "main": [
+        [{ "node": "Create incident", "type": "main", "index": 0 }],
+        [{ "node": "Standalone low-signal alert", "type": "main", "index": 0 }]
+      ]
+    },
+    "Create incident": { "main": [[{ "node": "Prep triage input (created)", "type": "main", "index": 0 }]] },
+    "Prep triage input (created)": { "main": [[{ "node": "Triage incident (sub-workflow)", "type": "main", "index": 0 }]] }
+  }
+}

@@ -1,0 +1,273 @@
+{
+  "name": "aegis/containment",
+  "settings": { "executionOrder": "v1" },
+  "nodes": [
+    {
+      "id": "trg-contain",
+      "name": "When called by parent workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [-220, 300],
+      "parameters": {}
+    },
+    {
+      "id": "http-detail",
+      "name": "Fetch incident detail",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [0, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/incidents/{{ $json.incident_id }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "code-propose",
+      "name": "Propose containment actions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Containment policy — one item per proposed action, each gated on human\n// approval downstream. Never proposes an action twice for the same incident.\nconst d = $json;\nconst actions = [];\nconst tactics = new Set((d.techniques || []).map(t => t.tactic));\nfor (const i of (d.indicators || [])) {\n  if (i.type === 'ip' && (i.reputation || 0) >= 70 && !i.blocked) {\n    const flaggedBy = (i.verdicts || []).filter(v => v.malicious).map(v => v.source).join(', ');\n    actions.push({ playbook: 'block_ip', target: i.value, rationale: `IP reputation ${i.reputation} — flagged by ${flaggedBy || 'intel'}` });\n  }\n}\nconst byAsset = new Map();\nfor (const a of (d.alerts || [])) if (a.asset_identifier) if (!byAsset.has(a.asset_identifier)) byAsset.set(a.asset_identifier, a);\nfor (const [ident, a] of byAsset) {\n  if (a.source === 'endpoint' && ['execution', 'persistence', 'impact', 'lateral-movement'].some(t => tactics.has(t))) {\n    actions.push({ playbook: 'isolate_host', target: ident, rationale: `endpoint detections on ${ident} within ${[...tactics].join(' / ')} chain` });\n  }\n  if (ident.startsWith('mbx:') && tactics.has('initial-access')) {\n    actions.push({ playbook: 'purge_mailbox', target: ident, rationale: 'phishing delivered to this mailbox' });\n  }\n  if (a.asset_kind === 'user' && (tactics.has('credential-access') || tactics.has('privilege-escalation'))) {\n    actions.push({ playbook: 'disable_account', target: ident, rationale: 'credential-access technique against user account' });\n  }\n}\nconst seen = new Set();\nconst uniq = actions.filter(a => { const k = a.playbook + ':' + a.target; if (seen.has(k)) return false; seen.add(k); return true; });\nconst existing = new Set((d.playbook_runs || []).filter(r => ['awaiting_approval', 'approved', 'executed'].includes(r.status)).map(r => r.playbook + ':' + r.target));\nconst fresh = uniq.filter(a => !existing.has(a.playbook + ':' + a.target));\nreturn fresh.map(a => ({ json: { ...a, incident_id: d.incident.id } }));"
+      }
+    },
+    {
+      "id": "loop-actions",
+      "name": "One action at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [440, 300],
+      "parameters": { "batchSize": 1, "options": {} }
+    },
+    {
+      "id": "noop-finished",
+      "name": "Containment sequence finished",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [660, 140],
+      "parameters": {}
+    },
+    {
+      "id": "http-propose",
+      "name": "Propose playbook run (awaiting approval)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 440],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/playbook-runs",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ incident_id: $json.incident_id, playbook: $json.playbook, target: $json.target, rationale: $json.rationale, resume_url: $execution.resumeUrl, workflow: 'aegis/containment', execution_id: $execution.id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "wait-approval",
+      "name": "Await analyst decision",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [880, 440],
+      "webhookId": "bbbb2222-0000-4000-8000-000000000002",
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 12,
+        "resumeUnit": "hours",
+        "options": {}
+      }
+    },
+    {
+      "id": "code-decision",
+      "name": "Read decision (or timeout)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 440],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Resumed via webhook: the app posts {decision, decided_by, ...} to the resume\n// URL. Resumed via timeout: no decision payload exists — treat as expired.\nconst run = $('Propose playbook run (awaiting approval)').first().json;\nconst j = $input.first().json || {};\nconst body = j.body || {};\nconst decision = body.decision || 'expired';\nreturn [{ json: { decision, run_id: run.id, playbook: run.playbook, target: run.target, incident_id: run.incident_id, decided_by: body.decided_by || null } }];"
+      }
+    },
+    {
+      "id": "if-approved",
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1320, 440],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.decision }}",
+              "rightValue": "approve",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-execute",
+      "name": "Execute containment action",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1540, 320],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/execute/{{ $json.playbook }}",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ target: $json.target, workflow: 'aegis/containment', execution_id: $execution.id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "http-result-ok",
+      "name": "Report result: executed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 220],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/playbook-runs/{{ $('Read decision (or timeout)').first().json.run_id }}/result",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'executed', action_log: [$json.detail], workflow: 'aegis/containment', execution_id: $execution.id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "http-result-fail",
+      "name": "Report result: failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 420],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/playbook-runs/{{ $('Read decision (or timeout)').first().json.run_id }}/result",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'failed', action_log: [{ error: 'containment endpoint failed', detail: $json.error || null }], workflow: 'aegis/containment', execution_id: $execution.id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "if-expired",
+      "name": "Timed out?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1540, 580],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.decision }}",
+              "rightValue": "expired",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-result-expired",
+      "name": "Report result: expired",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 560],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/playbook-runs/{{ $json.run_id }}/result",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'expired', action_log: [{ note: 'approval window (12h) elapsed with no decision' }], workflow: 'aegis/containment', execution_id: $execution.id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "noop-denied",
+      "name": "Denied by analyst (recorded by app)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1760, 700],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "When called by parent workflow": { "main": [[{ "node": "Fetch incident detail", "type": "main", "index": 0 }]] },
+    "Fetch incident detail": { "main": [[{ "node": "Propose containment actions", "type": "main", "index": 0 }]] },
+    "Propose containment actions": { "main": [[{ "node": "One action at a time", "type": "main", "index": 0 }]] },
+    "One action at a time": {
+      "main": [
+        [{ "node": "Containment sequence finished", "type": "main", "index": 0 }],
+        [{ "node": "Propose playbook run (awaiting approval)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Propose playbook run (awaiting approval)": { "main": [[{ "node": "Await analyst decision", "type": "main", "index": 0 }]] },
+    "Await analyst decision": { "main": [[{ "node": "Read decision (or timeout)", "type": "main", "index": 0 }]] },
+    "Read decision (or timeout)": { "main": [[{ "node": "Approved?", "type": "main", "index": 0 }]] },
+    "Approved?": {
+      "main": [
+        [{ "node": "Execute containment action", "type": "main", "index": 0 }],
+        [{ "node": "Timed out?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Execute containment action": {
+      "main": [
+        [{ "node": "Report result: executed", "type": "main", "index": 0 }],
+        [{ "node": "Report result: failed", "type": "main", "index": 0 }]
+      ]
+    },
+    "Report result: executed": { "main": [[{ "node": "One action at a time", "type": "main", "index": 0 }]] },
+    "Report result: failed": { "main": [[{ "node": "One action at a time", "type": "main", "index": 0 }]] },
+    "Timed out?": {
+      "main": [
+        [{ "node": "Report result: expired", "type": "main", "index": 0 }],
+        [{ "node": "Denied by analyst (recorded by app)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Report result: expired": { "main": [[{ "node": "One action at a time", "type": "main", "index": 0 }]] },
+    "Denied by analyst (recorded by app)": { "main": [[{ "node": "One action at a time", "type": "main", "index": 0 }]] }
+  }
+}

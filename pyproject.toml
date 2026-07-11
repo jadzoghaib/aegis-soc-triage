@@ -1,0 +1,21 @@
+[project]
+name = "aegis-soc-triage"
+version = "0.1.0"
+description = "Aegis — security alert triage copilot. n8n-orchestrated pipeline: multi-source ingestion, threat-intel enrichment, incident correlation, severity triage, governed containment."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-dotenv>=1.0",
+    "httpx>=0.27",
+]
+
+[project.scripts]
+aegis = "app.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]

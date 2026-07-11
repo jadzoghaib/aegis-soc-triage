@@ -1,0 +1,17 @@
+[
+  {"identifier": "dc-01.corp.local",      "kind": "server",      "zone": "internal",       "criticality": 5, "owner": "infra-team"},
+  {"identifier": "sql-prod-02.corp.local","kind": "server",      "zone": "internal",       "criticality": 5, "owner": "data-team"},
+  {"identifier": "web-dmz-01.corp.local", "kind": "server",      "zone": "dmz",            "criticality": 4, "owner": "platform-team"},
+  {"identifier": "vpn-gw-01.corp.local",  "kind": "server",      "zone": "dmz",            "criticality": 4, "owner": "infra-team"},
+  {"identifier": "s3://corp-finance-exports", "kind": "service", "zone": "cloud",          "criticality": 5, "owner": "finance-ops"},
+  {"identifier": "iam-role/ci-deployer",  "kind": "service",     "zone": "cloud",          "criticality": 4, "owner": "platform-team"},
+  {"identifier": "ws-emea-114",           "kind": "workstation", "zone": "endpoint-fleet", "criticality": 2, "owner": "l.moreau"},
+  {"identifier": "ws-emea-207",           "kind": "workstation", "zone": "endpoint-fleet", "criticality": 2, "owner": "d.keller"},
+  {"identifier": "ws-fin-031",            "kind": "workstation", "zone": "endpoint-fleet", "criticality": 3, "owner": "a.osei"},
+  {"identifier": "mbx:l.moreau@corp.example", "kind": "mailbox", "zone": "cloud",          "criticality": 2, "owner": "l.moreau"},
+  {"identifier": "mbx:a.osei@corp.example",   "kind": "mailbox", "zone": "cloud",          "criticality": 3, "owner": "a.osei"},
+  {"identifier": "mbx:cfo@corp.example",      "kind": "mailbox", "zone": "cloud",          "criticality": 5, "owner": "cfo-office"},
+  {"identifier": "svc-backup",            "kind": "user",        "zone": "internal",       "criticality": 4, "owner": "infra-team"},
+  {"identifier": "a.osei",                "kind": "user",        "zone": "internal",       "criticality": 3, "owner": "finance"},
+  {"identifier": "l.moreau",              "kind": "user",        "zone": "internal",       "criticality": 2, "owner": "sales"}
+]

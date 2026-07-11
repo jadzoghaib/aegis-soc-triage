@@ -1,0 +1,217 @@
+{
+  "name": "aegis/ingest-alert",
+  "settings": { "executionOrder": "v1" },
+  "nodes": [
+    {
+      "id": "wh-ingest",
+      "name": "Alert intake (per-source webhook)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-200, 300],
+      "webhookId": "aaaa1111-0000-4000-8000-000000000001",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aegis-ingest/:source",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "code-normalize",
+      "name": "Normalize + validate by source",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [20, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Normalize heterogeneous sensor payloads into the canonical Aegis alert shape.\n// Malformed payloads are flagged invalid and take the dead-letter branch — never dropped.\nfunction djb2(s) { let h = 5381; for (const c of s) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0; return h.toString(16); }\nconst PRIVATE = v => /^10\\.|^192\\.168\\.|^172\\.(1[6-9]|2\\d|3[01])\\./.test(v);\nconst out = [];\nfor (const item of $input.all()) {\n  const source = item.json.params ? item.json.params.source : undefined;\n  const b = item.json.body || {};\n  let n = null, reason = null;\n  try {\n    if (source === 'ids') {\n      if (!b.signature || !b.event_id) reason = 'missing signature/event_id';\n      else n = {\n        rule_name: b.signature, source_event_id: String(b.event_id),\n        title: b.msg || b.signature, severity_hint: b.severity || null,\n        asset: b.dest_host || null, observed_at: b.ts,\n        indicators: [\n          b.src_ip && !PRIVATE(b.src_ip) ? { value: b.src_ip, type: 'ip', role: 'src_ip' } : null,\n          b.dst_ip && !PRIVATE(b.dst_ip) ? { value: b.dst_ip, type: 'ip', role: 'dst_ip' } : null,\n        ].filter(Boolean),\n      };\n    } else if (source === 'cloud_audit') {\n      if (!b.rule || !b.event_id) reason = 'missing rule/event_id';\n      else n = {\n        rule_name: b.rule, source_event_id: String(b.event_id),\n        title: `${b.rule} by ${b.principal} on ${b.resource}`, severity_hint: null,\n        asset: (b.resource && (String(b.resource).startsWith('s3://') || String(b.resource).startsWith('iam-'))) ? b.resource : b.principal,\n        observed_at: b.time,\n        indicators: [\n          b.source_ip ? { value: b.source_ip, type: 'ip', role: 'source_ip' } : null,\n          b.dest_ip ? { value: b.dest_ip, type: 'ip', role: 'exfil_dest' } : null,\n        ].filter(Boolean),\n      };\n    } else if (source === 'phishing') {\n      if (!b.report_id || !b.sender) reason = 'missing report_id/sender';\n      else {\n        const rule = b.click_rule || 'PHISHING_REPORTED';\n        n = {\n          rule_name: rule, source_event_id: String(b.report_id),\n          title: `${rule === 'PHISHING_REPORTED' ? 'Phish reported' : 'Phish link CLICKED'}: \\\"${b.subject}\\\" → ${b.mailbox}`,\n          severity_hint: b.clicked ? 'high' : 'low',\n          asset: b.mailbox, observed_at: b.reported_at,\n          indicators: [\n            { value: b.sender, type: 'email', role: 'sender' },\n            { value: (String(b.sender).split('@')[1] || ''), type: 'domain', role: 'sender_domain' },\n            ...((b.urls || []).map(u => ({ value: u, type: 'url', role: 'url' }))),\n            b.attachment_sha256 ? { value: b.attachment_sha256, type: 'hash', role: 'attachment' } : null,\n          ].filter(x => x && x.value),\n        };\n      }\n    } else if (source === 'endpoint') {\n      if (!b.rule || !b.host) reason = 'missing rule/host';\n      else n = {\n        rule_name: b.rule,\n        source_event_id: b.sensor_id ? `${b.sensor_id}-${b.detected_at}` : null,\n        title: `${b.rule} on ${b.host} (${b.process || 'unknown process'})`,\n        severity_hint: null, asset: b.host, observed_at: b.detected_at,\n        indicators: [b.sha256 ? { value: b.sha256, type: 'hash', role: 'file_hash' } : null].filter(Boolean),\n      };\n    } else {\n      reason = `unknown source '${source}'`;\n    }\n  } catch (e) { reason = 'normalize error: ' + e.message; }\n  if (!n) {\n    out.push({ json: { invalid: true, source: source || 'unknown', reason, raw: b } });\n  } else {\n    n.source = source;\n    n.observed_at = n.observed_at || new Date().toISOString();\n    n.alert_uid = `${source}:${n.source_event_id || djb2(JSON.stringify(b))}`;\n    n.raw = b;\n    out.push({ json: { invalid: false, ...n } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "if-malformed",
+      "name": "Malformed payload?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.invalid }}",
+              "rightValue": "",
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-deadletter",
+      "name": "Dead-letter the reject",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 140],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/dead-letters",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ source: $json.source, reason: $json.reason, raw: $json.raw, workflow: 'aegis/ingest-alert', execution_id: $execution.id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "http-register",
+      "name": "Register alert in Aegis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 420],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/alerts",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ alert_uid: $json.alert_uid, source: $json.source, source_event_id: $json.source_event_id, rule_name: $json.rule_name, title: $json.title, severity_hint: $json.severity_hint, asset: $json.asset, observed_at: $json.observed_at, raw: $json.raw, indicators: $json.indicators, workflow: 'aegis/ingest-alert', execution_id: $execution.id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "if-duplicate",
+      "name": "Duplicate delivery?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [680, 420],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.duplicate }}",
+              "rightValue": "",
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "noop-dup",
+      "name": "Skip duplicate (idempotent)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [900, 260],
+      "parameters": {}
+    },
+    {
+      "id": "if-enrich",
+      "name": "New indicators to enrich?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [900, 500],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ ($json.needs_enrichment || []).length > 0 }}",
+              "rightValue": "",
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "code-fanout",
+      "name": "Fan out indicators",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 380],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const reg = $input.first().json;\nreturn reg.needs_enrichment.map(i => ({ json: { value: i.value, type: i.type, alert_id: reg.alert.id } }));"
+      }
+    },
+    {
+      "id": "exec-enrich",
+      "name": "Enrich indicators (sub-workflow)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [1340, 380],
+      "parameters": {
+        "workflowId": { "__rl": true, "value": "__WF_ENRICH__", "mode": "id" },
+        "workflowInputs": { "mappingMode": "autoMapInputData", "value": {}, "matchingColumns": [], "schema": [] },
+        "options": { "waitForSubWorkflow": true }
+      }
+    },
+    {
+      "id": "code-prep-correlate",
+      "name": "Prep correlation input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1560, 500],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { alert_id: $('Register alert in Aegis').first().json.alert.id } }];"
+      }
+    },
+    {
+      "id": "exec-correlate",
+      "name": "Correlate into incident (sub-workflow)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [1780, 500],
+      "parameters": {
+        "workflowId": { "__rl": true, "value": "__WF_CORRELATE__", "mode": "id" },
+        "workflowInputs": { "mappingMode": "autoMapInputData", "value": {}, "matchingColumns": [], "schema": [] },
+        "options": { "waitForSubWorkflow": true }
+      }
+    }
+  ],
+  "connections": {
+    "Alert intake (per-source webhook)": { "main": [[{ "node": "Normalize + validate by source", "type": "main", "index": 0 }]] },
+    "Normalize + validate by source": { "main": [[{ "node": "Malformed payload?", "type": "main", "index": 0 }]] },
+    "Malformed payload?": {
+      "main": [
+        [{ "node": "Dead-letter the reject", "type": "main", "index": 0 }],
+        [{ "node": "Register alert in Aegis", "type": "main", "index": 0 }]
+      ]
+    },
+    "Register alert in Aegis": { "main": [[{ "node": "Duplicate delivery?", "type": "main", "index": 0 }]] },
+    "Duplicate delivery?": {
+      "main": [
+        [{ "node": "Skip duplicate (idempotent)", "type": "main", "index": 0 }],
+        [{ "node": "New indicators to enrich?", "type": "main", "index": 0 }]
+      ]
+    },
+    "New indicators to enrich?": {
+      "main": [
+        [{ "node": "Fan out indicators", "type": "main", "index": 0 }],
+        [{ "node": "Prep correlation input", "type": "main", "index": 0 }]
+      ]
+    },
+    "Fan out indicators": { "main": [[{ "node": "Enrich indicators (sub-workflow)", "type": "main", "index": 0 }]] },
+    "Enrich indicators (sub-workflow)": { "main": [[{ "node": "Prep correlation input", "type": "main", "index": 0 }]] },
+    "Prep correlation input": { "main": [[{ "node": "Correlate into incident (sub-workflow)", "type": "main", "index": 0 }]] }
+  }
+}

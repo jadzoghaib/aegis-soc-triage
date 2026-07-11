@@ -1,0 +1,157 @@
+{
+  "name": "aegis/enrich-indicator",
+  "settings": { "executionOrder": "v1" },
+  "nodes": [
+    {
+      "id": "trg-enrich",
+      "name": "When called by parent workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [-200, 300],
+      "parameters": {}
+    },
+    {
+      "id": "loop-ind",
+      "name": "One indicator at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [20, 300],
+      "parameters": { "batchSize": 1, "options": {} }
+    },
+    {
+      "id": "noop-done",
+      "name": "All indicators enriched",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [240, 140],
+      "parameters": {}
+    },
+    {
+      "id": "http-cache",
+      "name": "Check verdict cache (24h)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [240, 420],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/indicators/lookup?value={{ encodeURIComponent($json.value) }}&type={{ $json.type }}",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "options": {}
+      }
+    },
+    {
+      "id": "if-fresh",
+      "name": "Verdicts fresh?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [460, 420],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.fresh }}",
+              "rightValue": "",
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "noop-cachehit",
+      "name": "Skip — cache hit",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [680, 300],
+      "parameters": {}
+    },
+    {
+      "id": "code-plan",
+      "name": "Build intel provider plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 540],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// One HTTP call spec per configured live intel source for this indicator type.\n// The offline pack is ALWAYS last: with zero API keys the pipeline still produces\n// a provenance-tagged verdict (source='offline-pack') instead of failing silently.\nconst orig = $('One indicator at a time').first().json;\nconst cur = ($json.indicator && $json.indicator.value) ? { value: $json.indicator.value, type: $json.indicator.type } : { value: orig.value, type: orig.type };\nconst calls = [];\nconst vt = $env.VIRUSTOTAL_API_KEY, ab = $env.ABUSEIPDB_API_KEY, otx = $env.OTX_API_KEY;\nif (vt) {\n  const vtPath = {\n    ip: `ip_addresses/${cur.value}`,\n    domain: `domains/${cur.value}`,\n    hash: `files/${cur.value}`,\n    url: `urls/${Buffer.from(cur.value).toString('base64').replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_')}`,\n  }[cur.type];\n  if (vtPath) calls.push({ provider: 'virustotal', url: `https://www.virustotal.com/api/v3/${vtPath}`, headers: { 'x-apikey': vt } });\n}\nif (ab && cur.type === 'ip') calls.push({ provider: 'abuseipdb', url: `https://api.abuseipdb.com/api/v2/check?ipAddress=${encodeURIComponent(cur.value)}&maxAgeInDays=90`, headers: { Key: ab, Accept: 'application/json' } });\nif (otx && ['ip', 'domain', 'hash'].includes(cur.type)) {\n  const sect = { ip: `IPv4/${cur.value}`, domain: `domain/${cur.value}`, hash: `file/${cur.value}` }[cur.type];\n  calls.push({ provider: 'otx', url: `https://otx.alienvault.com/api/v1/indicators/${sect}/general`, headers: { 'X-OTX-API-KEY': otx } });\n}\ncalls.push({ provider: 'offline-pack', url: `${$env.AEGIS_BASE_URL}/api/intel/offline?type=${encodeURIComponent(cur.type)}&value=${encodeURIComponent(cur.value)}`, headers: { 'X-Aegis-Token': $env.AEGIS_API_TOKEN } });\nreturn calls.map(c => ({ json: { ...c, value: cur.value, type: cur.type } }));"
+      }
+    },
+    {
+      "id": "http-intel",
+      "name": "Call intel source",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 540],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1500,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{ JSON.stringify($json.headers) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "code-parse",
+      "name": "Parse verdicts (per provider)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 540],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Normalize each provider's response into {source, malicious, score 0-100, tags[]}.\n// A dead or unconfigured provider simply contributes no verdict — the offline\n// pack entry (always present in the plan) keeps enrichment from going empty.\nconst verdicts = [];\nconst items = $input.all();\nconst plan = $('Build intel provider plan').all();\nfor (let k = 0; k < items.length; k++) {\n  const provider = plan[k] ? plan[k].json.provider : 'unknown';\n  const resp = items[k].json || {};\n  try {\n    if (resp.error) continue;\n    if (provider === 'virustotal') {\n      const st = resp.data && resp.data.attributes && resp.data.attributes.last_analysis_stats;\n      if (!st) continue;\n      const denom = Math.max(1, (st.malicious || 0) + (st.suspicious || 0) + (st.harmless || 0));\n      const score = Math.round(100 * ((st.malicious || 0) + (st.suspicious || 0) * 0.5) / denom);\n      verdicts.push({ source: 'virustotal', malicious: (st.malicious || 0) >= 3, score, tags: ((resp.data.attributes.tags) || []).slice(0, 5) });\n    } else if (provider === 'abuseipdb') {\n      const d = resp.data; if (!d) continue;\n      verdicts.push({ source: 'abuseipdb', malicious: (d.abuseConfidenceScore || 0) >= 50, score: d.abuseConfidenceScore || 0, tags: [d.usageType, d.isp].filter(Boolean) });\n    } else if (provider === 'otx') {\n      const p = (resp.pulse_info && resp.pulse_info.count) || 0;\n      verdicts.push({ source: 'otx', malicious: p >= 2, score: Math.min(100, p * 18), tags: ((resp.pulse_info && resp.pulse_info.pulses) || []).slice(0, 3).map(x => x.name) });\n    } else if (provider === 'offline-pack') {\n      const v = resp.verdict;\n      if (v) verdicts.push({ source: 'offline-pack', malicious: !!v.malicious, score: v.score || 0, tags: v.tags || [] });\n    }\n  } catch (e) { /* provider parse failure = no verdict from that source */ }\n}\nconst first = plan[0].json;\nreturn [{ json: { value: first.value, type: first.type, verdicts, workflow: 'aegis/enrich-indicator', execution_id: $execution.id } }];"
+      }
+    },
+    {
+      "id": "http-store",
+      "name": "Store verdicts in Aegis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1340, 540],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/indicators/verdicts",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "When called by parent workflow": { "main": [[{ "node": "One indicator at a time", "type": "main", "index": 0 }]] },
+    "One indicator at a time": {
+      "main": [
+        [{ "node": "All indicators enriched", "type": "main", "index": 0 }],
+        [{ "node": "Check verdict cache (24h)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Check verdict cache (24h)": { "main": [[{ "node": "Verdicts fresh?", "type": "main", "index": 0 }]] },
+    "Verdicts fresh?": {
+      "main": [
+        [{ "node": "Skip — cache hit", "type": "main", "index": 0 }],
+        [{ "node": "Build intel provider plan", "type": "main", "index": 0 }]
+      ]
+    },
+    "Skip — cache hit": { "main": [[{ "node": "One indicator at a time", "type": "main", "index": 0 }]] },
+    "Build intel provider plan": { "main": [[{ "node": "Call intel source", "type": "main", "index": 0 }]] },
+    "Call intel source": { "main": [[{ "node": "Parse verdicts (per provider)", "type": "main", "index": 0 }]] },
+    "Parse verdicts (per provider)": { "main": [[{ "node": "Store verdicts in Aegis", "type": "main", "index": 0 }]] },
+    "Store verdicts in Aegis": { "main": [[{ "node": "One indicator at a time", "type": "main", "index": 0 }]] }
+  }
+}

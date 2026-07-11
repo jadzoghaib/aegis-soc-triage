@@ -1,0 +1,29 @@
+# Local n8n instance for the Aegis pipeline.
+# App runs on the host (uv run aegis, port 8100); n8n reaches it via
+# host.docker.internal. Keys are injected as container env so workflow JSON
+# stays credential-free.
+services:
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: aegis-n8n
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_SECURE_COOKIE=false
+      - N8N_RUNNERS_ENABLED=true
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - WEBHOOK_URL=http://localhost:5678/
+      - AEGIS_BASE_URL=http://host.docker.internal:8100
+      - AEGIS_API_TOKEN=${AEGIS_API_TOKEN:-change-me-shared-secret}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - VIRUSTOTAL_API_KEY=${VIRUSTOTAL_API_KEY:-}
+      - ABUSEIPDB_API_KEY=${ABUSEIPDB_API_KEY:-}
+      - OTX_API_KEY=${OTX_API_KEY:-}
+    volumes:
+      - n8n_data:/home/node/.n8n
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+volumes:
+  n8n_data:

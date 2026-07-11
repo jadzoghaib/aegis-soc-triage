@@ -1,0 +1,336 @@
+{
+  "name": "aegis/triage-incident",
+  "settings": { "executionOrder": "v1" },
+  "nodes": [
+    {
+      "id": "trg-triage",
+      "name": "When called by parent workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [-220, 300],
+      "parameters": {}
+    },
+    {
+      "id": "http-ctx",
+      "name": "Fetch triage context",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [0, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/incidents/{{ $json.incident_id }}/triage-context",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "options": {}
+      }
+    },
+    {
+      "id": "code-det",
+      "name": "Deterministic severity + rule techniques",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Rules-based severity: transparent, reproducible, tunable on the canvas.\n// Weighted signals: intel reputation, asset criticality, alert breadth,\n// and which ATT&CK tactics the deterministic rule map places in the chain.\nconst ctx = $json;\nconst inds = ctx.indicators || []; const assets = ctx.assets || []; const alerts = ctx.alerts || [];\nconst maxRep = Math.max(0, ...inds.map(i => i.reputation == null ? 0 : i.reputation));\nconst maxCrit = Math.max(1, ...assets.map(a => a.criticality || 1));\nconst techniques = [];\nfor (const list of Object.values(ctx.rule_attack_map || {})) {\n  for (const t of list) if (!techniques.some(x => x.technique_id === t.technique_id)) techniques.push({ ...t, source: 'rule' });\n}\nconst tactics = new Set(techniques.map(t => t.tactic));\nlet score = 0;\nscore += maxRep * 0.35;\nscore += (maxCrit - 1) * 8;\nscore += Math.min(alerts.length - 1, 4) * 6;\nfor (const t of ['impact', 'exfiltration']) if (tactics.has(t)) score += 22;\nfor (const t of ['lateral-movement', 'command-and-control', 'privilege-escalation']) if (tactics.has(t)) score += 14;\nif (tactics.has('credential-access')) score += 10;\nif (tactics.has('defense-evasion')) score += 10;\nconst band = score >= 75 ? 'critical' : score >= 50 ? 'high' : score >= 28 ? 'medium' : 'low';\nreturn [{ json: {\n  incident_id: ctx.incident.id, rule_severity: band, rule_score: Math.round(score), techniques,\n  context: {\n    title: ctx.incident.title,\n    alerts: alerts.map(a => ({ rule: a.rule_name, source: a.source, title: a.title })),\n    indicators: inds.map(i => ({ value: i.value, type: i.type, reputation: i.reputation, verdicts: (i.verdicts || []).map(v => ({ source: v.source, score: v.score, malicious: v.malicious, tags: v.tags })) })),\n    assets: assets.map(a => ({ id: a.identifier, kind: a.kind, criticality: a.criticality, zone: a.zone })),\n    tactics: [...tactics],\n  },\n} }];"
+      }
+    },
+    {
+      "id": "if-groq",
+      "name": "Groq key configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [440, 300],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ Boolean($env.GROQ_API_KEY) }}",
+              "rightValue": "",
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-llm",
+      "name": "LLM severity + techniques (Groq)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 180],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "Authorization", "value": "=Bearer {{ $env.GROQ_API_KEY }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'llama-3.3-70b-versatile', temperature: 0.1, response_format: { type: 'json_object' }, messages: [ { role: 'system', content: 'You are a senior SOC triage analyst. Given a correlated security incident (alerts, enriched indicators with threat-intel verdicts, affected assets), assess its severity independently of any severity hints. Respond ONLY with JSON: {\"severity\":\"low|medium|high|critical\",\"techniques\":[{\"technique_id\":\"T....\",\"technique\":\"name\",\"tactic\":\"one of: initial-access, execution, persistence, privilege-escalation, defense-evasion, credential-access, discovery, lateral-movement, collection, command-and-control, exfiltration, impact\",\"confidence\":\"low|medium|high\"}],\"reasoning\":\"2-3 sentences\"}' }, { role: 'user', content: JSON.stringify($json.context) } ] }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "noop-nollm",
+      "name": "No LLM configured",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [660, 420],
+      "parameters": {}
+    },
+    {
+      "id": "code-reconcile",
+      "name": "Reconcile rules vs LLM",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Two independent classifiers, one honest answer. If bands differ by >=2\n// the incident is flagged as a severity dispute and routed to senior review.\n// Final band takes the HIGHER of the two — the safe direction to be wrong in.\nconst det = $('Deterministic severity + rule techniques').first().json;\nlet llm = null;\ntry {\n  const resp = $input.first().json;\n  const content = resp.choices && resp.choices[0] && resp.choices[0].message && resp.choices[0].message.content;\n  if (content) llm = JSON.parse(content);\n} catch (e) { llm = null; }\nconst sevs = ['low', 'medium', 'high', 'critical'];\nconst ri = sevs.indexOf(det.rule_severity);\nlet final = det.rule_severity, disagreement = false, llmSev = null;\nconst techniques = [...det.techniques];\nif (llm && sevs.includes(llm.severity)) {\n  llmSev = llm.severity;\n  const li = sevs.indexOf(llmSev);\n  disagreement = Math.abs(li - ri) >= 2;\n  final = sevs[Math.max(li, ri)];\n  for (const t of (llm.techniques || [])) {\n    if (t.technique_id && !techniques.some(x => x.technique_id === t.technique_id)) {\n      techniques.push({ technique_id: t.technique_id, technique: t.technique || t.technique_id, tactic: t.tactic || 'execution', confidence: t.confidence || 'low', source: 'llm' });\n    }\n  }\n}\nreturn [{ json: { incident_id: det.incident_id, rule_severity: det.rule_severity, llm_severity: llmSev, final_severity: final, disagreement, techniques, llm_reasoning: llm ? llm.reasoning : null, context: det.context, workflow: 'aegis/triage-incident', execution_id: $execution.id } }];"
+      }
+    },
+    {
+      "id": "http-class",
+      "name": "Store classification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1100, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/incidents/{{ $json.incident_id }}/classification",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ rule_severity: $json.rule_severity, llm_severity: $json.llm_severity, final_severity: $json.final_severity, disagreement: $json.disagreement, techniques: $json.techniques, workflow: $json.workflow, execution_id: $json.execution_id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "code-route",
+      "name": "Routing decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1320, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Queue routing policy — deliberately readable:\n// disputes -> senior-review; hot cloud incidents -> cloud-sec;\n// credential/phishing paths -> identity; high sev -> soc-l2; else soc-l1.\nconst j = $('Reconcile rules vs LLM').first().json;\nconst tactics = new Set(j.techniques.map(t => t.tactic));\nconst sources = new Set((j.context.alerts || []).map(a => a.source));\nlet queue = 'soc-l1', reason = 'default triage queue';\nif (j.disagreement) { queue = 'senior-review'; reason = 'rules vs LLM severity disagreement'; }\nelse if (sources.has('cloud_audit') && ['high', 'critical'].includes(j.final_severity)) { queue = 'cloud-sec'; reason = 'cloud control-plane incident'; }\nelse if (tactics.has('credential-access') || (tactics.has('initial-access') && sources.has('phishing'))) { queue = 'identity'; reason = 'identity / credential attack path'; }\nelse if (['high', 'critical'].includes(j.final_severity)) { queue = 'soc-l2'; reason = 'high severity'; }\nreturn [{ json: { incident_id: j.incident_id, queue, reason, workflow: 'aegis/triage-incident', execution_id: $execution.id } }];"
+      }
+    },
+    {
+      "id": "http-route",
+      "name": "Route to queue",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1540, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/incidents/{{ $json.incident_id }}/route",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ queue: $json.queue, reason: $json.reason, workflow: $json.workflow, execution_id: $json.execution_id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "if-groq2",
+      "name": "Groq key configured? (summary)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1760, 300],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ Boolean($env.GROQ_API_KEY) }}",
+              "rightValue": "",
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-llm-summary",
+      "name": "Generate analyst summary (Groq)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1980, 180],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "Authorization", "value": "=Bearer {{ $env.GROQ_API_KEY }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'llama-3.3-70b-versatile', temperature: 0.2, messages: [ { role: 'system', content: 'You write concise SOC analyst incident summaries in markdown. Sections: ## What happened, ## Evidence, ## Blast radius, ## Recommended next steps. Max 180 words. No preamble.' }, { role: 'user', content: JSON.stringify({ incident: $('Reconcile rules vs LLM').first().json.context, final_severity: $('Reconcile rules vs LLM').first().json.final_severity, queue: $('Routing decision').first().json.queue, llm_reasoning: $('Reconcile rules vs LLM').first().json.llm_reasoning }) } ] }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "code-summary",
+      "name": "Extract or template summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2200, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Prefer the LLM summary; fall back to a deterministic template so the\n// pipeline degrades gracefully instead of leaving the incident summary-less.\nconst rec = $('Reconcile rules vs LLM').first().json;\nlet summary = null, model = null;\ntry {\n  const resp = $input.first().json;\n  const content = resp.choices && resp.choices[0] && resp.choices[0].message && resp.choices[0].message.content;\n  if (content) { summary = content; model = 'groq/llama-3.3-70b-versatile'; }\n} catch (e) { /* fall through to template */ }\nif (!summary) {\n  const c = rec.context;\n  summary = [\n    `## What happened`,\n    `${c.title} — ${c.alerts.length} correlated alert(s) across ${[...new Set(c.alerts.map(a => a.source))].join(', ')}.`,\n    `## Evidence`,\n    ...c.indicators.slice(0, 6).map(i => `- \\`${i.value}\\` (${i.type}) reputation ${i.reputation == null ? 'n/a' : i.reputation}`),\n    `## Blast radius`,\n    ...c.assets.map(a => `- ${a.id} (${a.kind}, criticality ${a.criticality}, ${a.zone})`),\n    `## Recommended next steps`,\n    `- Review the ${rec.final_severity} classification (rules: ${rec.rule_severity}${rec.llm_severity ? ', LLM: ' + rec.llm_severity : ''})`,\n    `- Validate indicators against internal telemetry before containment.`,\n  ].join('\\n');\n  model = 'template';\n}\nreturn [{ json: { incident_id: rec.incident_id, summary_md: summary, model, final_severity: rec.final_severity, title: rec.context.title, workflow: 'aegis/triage-incident', execution_id: $execution.id } }];"
+      }
+    },
+    {
+      "id": "http-summary",
+      "name": "Store summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2420, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/incidents/{{ $json.incident_id }}/summary",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ summary_md: $json.summary_md, model: $json.model, workflow: $json.workflow, execution_id: $json.execution_id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "if-ticket",
+      "name": "High or critical?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2640, 300],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ ['high','critical'].includes($('Extract or template summary').first().json.final_severity) }}",
+              "rightValue": "",
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-ticket",
+      "name": "Open ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2860, 180],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/tickets",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ incident_id: $('Extract or template summary').first().json.incident_id, title: '[' + $('Extract or template summary').first().json.final_severity.toUpperCase() + '] ' + $('Extract or template summary').first().json.title, body_md: $('Extract or template summary').first().json.summary_md, workflow: 'aegis/triage-incident', execution_id: $execution.id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "code-prep-contain",
+      "name": "Prep containment input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3080, 180],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { incident_id: $('Extract or template summary').first().json.incident_id } }];"
+      }
+    },
+    {
+      "id": "exec-contain",
+      "name": "Containment playbooks (sub-workflow)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [3300, 180],
+      "parameters": {
+        "workflowId": { "__rl": true, "value": "__WF_CONTAINMENT__", "mode": "id" },
+        "workflowInputs": { "mappingMode": "autoMapInputData", "value": {}, "matchingColumns": [], "schema": [] },
+        "options": { "waitForSubWorkflow": false }
+      }
+    },
+    {
+      "id": "noop-noticket",
+      "name": "Below ticket threshold",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [2860, 420],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "When called by parent workflow": { "main": [[{ "node": "Fetch triage context", "type": "main", "index": 0 }]] },
+    "Fetch triage context": { "main": [[{ "node": "Deterministic severity + rule techniques", "type": "main", "index": 0 }]] },
+    "Deterministic severity + rule techniques": { "main": [[{ "node": "Groq key configured?", "type": "main", "index": 0 }]] },
+    "Groq key configured?": {
+      "main": [
+        [{ "node": "LLM severity + techniques (Groq)", "type": "main", "index": 0 }],
+        [{ "node": "No LLM configured", "type": "main", "index": 0 }]
+      ]
+    },
+    "LLM severity + techniques (Groq)": { "main": [[{ "node": "Reconcile rules vs LLM", "type": "main", "index": 0 }]] },
+    "No LLM configured": { "main": [[{ "node": "Reconcile rules vs LLM", "type": "main", "index": 0 }]] },
+    "Reconcile rules vs LLM": { "main": [[{ "node": "Store classification", "type": "main", "index": 0 }]] },
+    "Store classification": { "main": [[{ "node": "Routing decision", "type": "main", "index": 0 }]] },
+    "Routing decision": { "main": [[{ "node": "Route to queue", "type": "main", "index": 0 }]] },
+    "Route to queue": { "main": [[{ "node": "Groq key configured? (summary)", "type": "main", "index": 0 }]] },
+    "Groq key configured? (summary)": {
+      "main": [
+        [{ "node": "Generate analyst summary (Groq)", "type": "main", "index": 0 }],
+        [{ "node": "Extract or template summary", "type": "main", "index": 0 }]
+      ]
+    },
+    "Generate analyst summary (Groq)": { "main": [[{ "node": "Extract or template summary", "type": "main", "index": 0 }]] },
+    "Extract or template summary": { "main": [[{ "node": "Store summary", "type": "main", "index": 0 }]] },
+    "Store summary": { "main": [[{ "node": "High or critical?", "type": "main", "index": 0 }]] },
+    "High or critical?": {
+      "main": [
+        [{ "node": "Open ticket", "type": "main", "index": 0 }],
+        [{ "node": "Below ticket threshold", "type": "main", "index": 0 }]
+      ]
+    },
+    "Open ticket": { "main": [[{ "node": "Prep containment input", "type": "main", "index": 0 }]] },
+    "Prep containment input": { "main": [[{ "node": "Containment playbooks (sub-workflow)", "type": "main", "index": 0 }]] }
+  }
+}

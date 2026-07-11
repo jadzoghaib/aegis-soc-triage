@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aegis — SOC Triage</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<div id="topbar">
+  <span class="brand">AEGIS<small>SOC TRIAGE COPILOT</small></span>
+  <div id="stats"></div>
+  <span style="font-size:11px;color:var(--muted)"><span id="n8n-dot"></span><span id="n8n-label">n8n</span></span>
+  <div id="sim-bar">
+    <select id="scenario-select"></select>
+    <button class="btn primary" id="fire-btn">Inject scenario</button>
+  </div>
+</div>
+
+<div id="layout">
+  <div class="col" id="queue-col">
+    <div class="col-head">
+      <span>Incident queue</span>
+      <select id="queue-filter" style="font-size:10px;padding:2px 6px">
+        <option value="">all queues</option>
+        <option>soc-l1</option><option>soc-l2</option><option>cloud-sec</option>
+        <option>identity</option><option>senior-review</option>
+      </select>
+    </div>
+    <div id="queue-list"><div class="empty">No incidents yet — inject a scenario.</div></div>
+  </div>
+
+  <div class="col" id="detail-col">
+    <div id="detail"><div class="empty">Select an incident, or inject a scenario to watch the pipeline build one.</div></div>
+  </div>
+
+  <div class="col" id="rail">
+    <div class="tabs">
+      <button class="tab active" data-tab="feed">Alerts</button>
+      <button class="tab" data-tab="ops">n8n Ops</button>
+      <button class="tab" data-tab="audit">Audit</button>
+      <button class="tab" data-tab="dead">Rejects</button>
+      <button class="tab" data-tab="digests">Digests</button>
+    </div>
+    <div id="rail-body"></div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

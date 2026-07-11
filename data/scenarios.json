@@ -1,0 +1,43 @@
+{
+  "_meta": {
+    "note": "Attack scenarios for the demo injector. Each step fires a raw, source-shaped payload at the n8n ingest webhook after delay_s — payload shapes deliberately differ per source so normalization happens in the workflow, not the app. 'noise_and_edges' includes a malformed payload (dead-letter demo) and a duplicate delivery (idempotency demo)."
+  },
+  "ransomware_precursor": {
+    "title": "Ransomware precursor chain — brute force, C2, lateral movement, shadow-copy deletion",
+    "steps": [
+      {"delay_s": 0, "source": "ids", "payload": {"sensor": "suricata-dmz-1", "event_id": "ids-88411", "signature": "SSH_BRUTE_FORCE", "msg": "84 failed SSH logins in 90s", "src_ip": "203.0.113.99", "dst_ip": "10.0.4.10", "dest_host": "vpn-gw-01.corp.local", "severity": "medium", "ts": "@now"}},
+      {"delay_s": 2, "source": "ids", "payload": {"sensor": "suricata-core-2", "event_id": "ids-88437", "signature": "C2_BEACON_DETECTED", "msg": "Periodic beacon 60s jitter 8%% to known C2", "src_ip": "10.0.9.207", "dst_ip": "203.0.113.66", "dest_host": "ws-emea-207", "severity": "high", "ts": "@now"}},
+      {"delay_s": 4, "source": "endpoint", "payload": {"sensor_id": "edr-4471", "host": "ws-emea-207", "rule": "MALWARE_EXECUTION", "process": "C:\\Users\\d.keller\\AppData\\Local\\Temp\\update_helper.exe", "sha256": "9f2c6a41d5e88f0d0f3a7c2be1b9455fbb1c9f30aa17c9db41e0b5a2f6f7c3de", "user": "d.keller", "detected_at": "@now"}},
+      {"delay_s": 6, "source": "endpoint", "payload": {"sensor_id": "edr-4471", "host": "ws-emea-207", "rule": "PERSISTENCE_RUNKEY", "process": "reg.exe add HKCU\\...\\Run /v updhlp", "sha256": null, "user": "d.keller", "detected_at": "@now"}},
+      {"delay_s": 8, "source": "ids", "payload": {"sensor": "suricata-core-2", "event_id": "ids-88502", "signature": "LATERAL_SMB_ADMIN", "msg": "ADMIN$ share access ws-emea-207 -> sql-prod-02", "src_ip": "10.0.9.207", "dst_ip": "10.0.2.31", "dest_host": "sql-prod-02.corp.local", "severity": "high", "ts": "@now"}},
+      {"delay_s": 10, "source": "endpoint", "payload": {"sensor_id": "edr-0212", "host": "sql-prod-02.corp.local", "rule": "SHADOW_COPY_DELETE", "process": "vssadmin.exe delete shadows /all /quiet", "sha256": null, "user": "svc-backup", "detected_at": "@now"}}
+    ]
+  },
+  "phishing_campaign": {
+    "title": "Phishing campaign — two reports, one click, anomalous console login",
+    "steps": [
+      {"delay_s": 0, "source": "phishing", "payload": {"report_id": "ph-2211", "mailbox": "mbx:l.moreau@corp.example", "sender": "billing@invoice-secure-portal.example", "subject": "Overdue invoice — action required", "urls": ["https://corp-sso-verify.example/login"], "attachment_sha256": null, "reported_at": "@now"}},
+      {"delay_s": 2, "source": "phishing", "payload": {"report_id": "ph-2212", "mailbox": "mbx:a.osei@corp.example", "sender": "billing@invoice-secure-portal.example", "subject": "Overdue invoice — action required", "urls": ["https://corp-sso-verify.example/login"], "attachment_sha256": null, "reported_at": "@now"}},
+      {"delay_s": 4, "source": "phishing", "payload": {"report_id": "ph-2213", "mailbox": "mbx:a.osei@corp.example", "sender": "billing@invoice-secure-portal.example", "subject": "Overdue invoice — action required", "urls": ["https://corp-sso-verify.example/login"], "clicked": true, "click_rule": "CREDENTIAL_PHISH_CLICK", "reported_at": "@now"}},
+      {"delay_s": 7, "source": "cloud_audit", "payload": {"provider": "aws", "event_id": "ct-99120", "rule": "CONSOLE_LOGIN_ANOMALY", "principal": "a.osei", "source_ip": "192.0.2.146", "resource": "console", "region": "eu-west-9", "time": "@now"}}
+    ]
+  },
+  "cloud_exfil": {
+    "title": "Cloud exfiltration — role escalation, logging disabled, mass download, external push",
+    "steps": [
+      {"delay_s": 0, "source": "cloud_audit", "payload": {"provider": "aws", "event_id": "ct-99245", "rule": "IAM_POLICY_ESCALATION", "principal": "iam-role/ci-deployer", "source_ip": "198.51.100.77", "resource": "iam-role/ci-deployer", "region": "eu-west-9", "time": "@now"}},
+      {"delay_s": 3, "source": "cloud_audit", "payload": {"provider": "aws", "event_id": "ct-99251", "rule": "DISABLED_LOGGING", "principal": "iam-role/ci-deployer", "source_ip": "198.51.100.77", "resource": "cloudtrail/main", "region": "eu-west-9", "time": "@now"}},
+      {"delay_s": 6, "source": "cloud_audit", "payload": {"provider": "aws", "event_id": "ct-99268", "rule": "S3_MASS_DOWNLOAD", "principal": "iam-role/ci-deployer", "source_ip": "198.51.100.77", "resource": "s3://corp-finance-exports", "object_count": 3120, "region": "eu-west-9", "time": "@now"}},
+      {"delay_s": 9, "source": "cloud_audit", "payload": {"provider": "aws", "event_id": "ct-99290", "rule": "S3_EXFIL_EXTERNAL", "principal": "iam-role/ci-deployer", "source_ip": "198.51.100.77", "resource": "s3://corp-finance-exports", "dest_ip": "198.51.100.23", "bytes_out": 18730442100, "region": "eu-west-9", "time": "@now"}}
+    ]
+  },
+  "noise_and_edges": {
+    "title": "Noise + boundary cases — benign scan, malformed payload, duplicate delivery, EICAR test",
+    "steps": [
+      {"delay_s": 0, "source": "ids", "payload": {"sensor": "suricata-core-1", "event_id": "ids-90001", "signature": "PORT_SCAN_INTERNAL", "msg": "TCP SYN sweep 10.0.0.0/24 from SaaS monitor", "src_ip": "203.0.113.5", "dst_ip": "10.0.4.10", "dest_host": "vpn-gw-01.corp.local", "severity": "low", "ts": "@now"}},
+      {"delay_s": 2, "source": "ids", "payload": {"sensor": "suricata-core-1", "msg": "malformed: missing signature and event_id", "src_ip": "10.0.0.99", "ts": "@now"}},
+      {"delay_s": 4, "source": "ids", "payload": {"sensor": "suricata-core-1", "event_id": "ids-90001", "signature": "PORT_SCAN_INTERNAL", "msg": "TCP SYN sweep 10.0.0.0/24 from SaaS monitor (redelivered)", "src_ip": "203.0.113.5", "dst_ip": "10.0.4.10", "dest_host": "vpn-gw-01.corp.local", "severity": "low", "ts": "@now"}},
+      {"delay_s": 6, "source": "endpoint", "payload": {"sensor_id": "edr-1180", "host": "ws-fin-031", "rule": "MALWARE_EXECUTION", "process": "C:\\Users\\a.osei\\Downloads\\eicar.com", "sha256": "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f", "user": "a.osei", "detected_at": "@now"}}
+    ]
+  }
+}

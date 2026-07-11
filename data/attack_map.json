@@ -1,0 +1,29 @@
+{
+  "_meta": {
+    "note": "Deterministic detection-rule -> MITRE ATT&CK mapping. The triage workflow merges these (source='rule') with LLM-proposed techniques (source='llm'); both are stored with provenance.",
+    "tactic_order": ["initial-access", "execution", "persistence", "privilege-escalation", "defense-evasion", "credential-access", "discovery", "lateral-movement", "collection", "command-and-control", "exfiltration", "impact"]
+  },
+  "rules": {
+    "SSH_BRUTE_FORCE":        [{"technique_id": "T1110", "technique": "Brute Force", "tactic": "credential-access", "confidence": "high"}],
+    "RDP_BRUTE_FORCE":        [{"technique_id": "T1110", "technique": "Brute Force", "tactic": "credential-access", "confidence": "high"}],
+    "C2_BEACON_DETECTED":     [{"technique_id": "T1071", "technique": "Application Layer Protocol", "tactic": "command-and-control", "confidence": "high"}],
+    "LATERAL_SMB_ADMIN":      [{"technique_id": "T1021.002", "technique": "SMB/Windows Admin Shares", "tactic": "lateral-movement", "confidence": "high"}],
+    "PHISHING_REPORTED":      [{"technique_id": "T1566.002", "technique": "Spearphishing Link", "tactic": "initial-access", "confidence": "medium"}],
+    "MALICIOUS_ATTACHMENT":   [{"technique_id": "T1566.001", "technique": "Spearphishing Attachment", "tactic": "initial-access", "confidence": "high"}],
+    "CREDENTIAL_PHISH_CLICK": [{"technique_id": "T1566.002", "technique": "Spearphishing Link", "tactic": "initial-access", "confidence": "high"},
+                               {"technique_id": "T1556", "technique": "Modify Authentication Process", "tactic": "credential-access", "confidence": "low"}],
+    "MALWARE_EXECUTION":      [{"technique_id": "T1204.002", "technique": "Malicious File", "tactic": "execution", "confidence": "high"}],
+    "PERSISTENCE_RUNKEY":     [{"technique_id": "T1547.001", "technique": "Registry Run Keys / Startup Folder", "tactic": "persistence", "confidence": "high"}],
+    "SHADOW_COPY_DELETE":     [{"technique_id": "T1490", "technique": "Inhibit System Recovery", "tactic": "impact", "confidence": "high"}],
+    "MASS_FILE_ENCRYPT":      [{"technique_id": "T1486", "technique": "Data Encrypted for Impact", "tactic": "impact", "confidence": "high"}],
+    "IAM_POLICY_ESCALATION":  [{"technique_id": "T1098.003", "technique": "Additional Cloud Roles", "tactic": "privilege-escalation", "confidence": "high"}],
+    "S3_MASS_DOWNLOAD":       [{"technique_id": "T1530", "technique": "Data from Cloud Storage", "tactic": "collection", "confidence": "high"}],
+    "S3_EXFIL_EXTERNAL":      [{"technique_id": "T1567", "technique": "Exfiltration Over Web Service", "tactic": "exfiltration", "confidence": "high"}],
+    "CONSOLE_LOGIN_ANOMALY":  [{"technique_id": "T1078.004", "technique": "Cloud Accounts", "tactic": "initial-access", "confidence": "medium"}],
+    "IMPOSSIBLE_TRAVEL":      [{"technique_id": "T1078", "technique": "Valid Accounts", "tactic": "initial-access", "confidence": "medium"}],
+    "DISABLED_LOGGING":       [{"technique_id": "T1562.008", "technique": "Disable Cloud Logs", "tactic": "defense-evasion", "confidence": "high"}],
+    "PORT_SCAN_INTERNAL":     [{"technique_id": "T1046", "technique": "Network Service Discovery", "tactic": "discovery", "confidence": "medium"}],
+    "DNS_TUNNEL_SUSPECT":     [{"technique_id": "T1071.004", "technique": "DNS", "tactic": "command-and-control", "confidence": "medium"}],
+    "USB_MASS_COPY":          [{"technique_id": "T1052.001", "technique": "Exfiltration over USB", "tactic": "exfiltration", "confidence": "medium"}]
+  }
+}

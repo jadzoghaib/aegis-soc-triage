@@ -1,0 +1,83 @@
+{
+  "name": "aegis/daily-digest",
+  "settings": { "executionOrder": "v1" },
+  "nodes": [
+    {
+      "id": "trg-sched",
+      "name": "Every day at 07:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [-200, 300],
+      "parameters": {
+        "rule": { "interval": [{ "field": "days", "triggerAtHour": 7, "triggerAtMinute": 0 }] }
+      }
+    },
+    {
+      "id": "http-stats",
+      "name": "Fetch stats",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [20, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/stats",
+        "options": {}
+      }
+    },
+    {
+      "id": "http-incidents",
+      "name": "Fetch incidents",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [240, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/incidents",
+        "options": {}
+      }
+    },
+    {
+      "id": "code-compose",
+      "name": "Compose digest markdown",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const stats = $('Fetch stats').first().json;\nconst incidents = $input.all().map(i => i.json);\nconst open = incidents.filter(i => !['resolved', 'false_positive'].includes(i.status));\nconst lines = [\n  `# Aegis daily digest`,\n  ``,\n  `**Open incidents:** ${stats.open_incidents} · **Critical:** ${stats.by_severity.critical || 0} · **High:** ${stats.by_severity.high || 0}`,\n  `**Alerts (24h):** ${stats.alerts_24h} · **Awaiting containment approval:** ${stats.awaiting_approval} · **Severity disputes:** ${stats.disagreements}`,\n  ``,\n  `## Open queue`,\n  ...open.slice(0, 12).map(i => `- **${i.incident_key}** [${i.final_severity || 'triaging'}] ${i.title} — ${i.status}, queue ${i.queue || '—'} (${i.alert_count} alerts)`),\n];\nif (open.length === 0) lines.push('- Queue is clear.');\nif (stats.dead_letters > 0) lines.push('', `**Attention:** ${stats.dead_letters} payload(s) in the dead-letter queue.`);\nreturn [{ json: { period: 'daily', body_md: lines.join('\\n'), workflow: 'aegis/daily-digest', execution_id: $execution.id } }];"
+      }
+    },
+    {
+      "id": "http-digest",
+      "name": "Store digest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AEGIS_BASE_URL }}/api/digests",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Aegis-Token", "value": "={{ $env.AEGIS_API_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Every day at 07:00": { "main": [[{ "node": "Fetch stats", "type": "main", "index": 0 }]] },
+    "Fetch stats": { "main": [[{ "node": "Fetch incidents", "type": "main", "index": 0 }]] },
+    "Fetch incidents": { "main": [[{ "node": "Compose digest markdown", "type": "main", "index": 0 }]] },
+    "Compose digest markdown": { "main": [[{ "node": "Store digest", "type": "main", "index": 0 }]] }
+  }
+}
