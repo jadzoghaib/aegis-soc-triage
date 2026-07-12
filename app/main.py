@@ -603,6 +603,19 @@ def ops_execution(execution_id: str):
         return {"n8n": "down", "error": str(exc)}
 
 
+@app.post("/api/ops/run-digest")
+def run_digest_now():
+    """Fire the digest workflow's on-demand webhook trigger (demo-friendly
+    companion to its daily schedule)."""
+    import httpx
+    try:
+        with httpx.Client(timeout=15) as c:
+            r = c.post(f"{n8n_client.N8N_BASE_URL}/webhook/aegis-digest-now", json={})
+        return {"triggered": r.status_code < 300, "status": r.status_code}
+    except httpx.HTTPError as exc:
+        return {"triggered": False, "error": str(exc)}
+
+
 @app.post("/api/simulate/{scenario}")
 def simulate(scenario: str):
     result = sim.fire_scenario(scenario)

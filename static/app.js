@@ -363,9 +363,11 @@ async function renderRail() {
         || `<div class="empty">Nothing rejected — the validation boundary is quiet.</div>`;
     } else if (activeTab === "digests") {
       const dg = await api("/api/digests");
-      el.innerHTML = dg.map(x => `<div class="feed-item"><span class="t">${t(x.created_at)}</span>
+      el.innerHTML = `<div class="feed-item"><button class="btn primary" id="run-digest">Run digest now</button> <span style="color:var(--muted);font-size:11px">fires the workflow's on-demand trigger</span></div>` +
+        (dg.map(x => `<div class="feed-item"><span class="t">${t(x.created_at)}</span>
         <div class="summary" style="margin-top:6px"><p>${md(x.body_md)}</p></div></div>`).join("")
-        || `<div class="empty">No digests yet — the daily workflow writes them at 07:00.</div>`;
+        || `<div class="empty">No digests yet — scheduled daily 07:00, or run it now.</div>`);
+      $("#run-digest").onclick = async () => { const r = await api("/api/ops/run-digest", {method: "POST"}); toast(r.triggered ? "Digest workflow triggered" : "Trigger failed: " + (r.error || r.status)); setTimeout(renderRail, 4000); };
     }
   } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }

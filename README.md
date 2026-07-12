@@ -34,12 +34,12 @@ Three integration patterns most portfolio projects never show:
 
 | Workflow | Trigger | What it demonstrates |
 |---|---|---|
-| `aegis/ingest-alert` | Webhook `aegis-ingest/:source` | Per-source normalization (4 payload shapes), boundary validation with a **dead-letter route**, **idempotent dedupe** on redelivery, sub-workflow composition |
+| `aegis/ingest-alert` | Webhook `aegis-ingest?source=…` | Per-source normalization (4 payload shapes), boundary validation with a **dead-letter route**, **idempotent dedupe** on redelivery, sub-workflow composition |
 | `aegis/enrich-indicator` | Called by parent | **24h cache short-circuit**, dynamic multi-provider fan-out (only providers with keys), retry + continue-on-fail per provider, offline fallback with honest provenance |
 | `aegis/correlate` | Called by parent | Correlation policy on the canvas: attach by shared indicator → attach by shared asset → create — or **stay a standalone alert** (not everything is an incident) |
 | `aegis/triage-incident` | Called by parent | **Two independent classifiers** (deterministic rules + Groq LLM); disagreement ≥2 bands flags a *severity dispute* and routes to senior review; final severity takes the safer (higher) band |
 | `aegis/containment` | Called by triage (fire-and-forget) | Playbook proposals (block IP / isolate host / disable account / purge mailbox), **`Wait`-node approval gate with 12h timeout → expired**, per-action execute/fail/deny reporting |
-| `aegis/daily-digest` | Schedule 07:00 | Scheduled aggregation writing a markdown digest back into the product |
+| `aegis/daily-digest` | Schedule 07:00 **+ on-demand webhook** | Multi-trigger pattern; scheduled aggregation writing a markdown digest back into the product |
 
 Full specs with failure branches and test cases: [docs/workflows.md](docs/workflows.md) · Ontology: [docs/ontology.md](docs/ontology.md) · Lifecycle: [docs/process-map.md](docs/process-map.md)
 

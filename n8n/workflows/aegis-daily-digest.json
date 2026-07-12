@@ -7,10 +7,19 @@
       "name": "Every day at 07:00",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [-200, 300],
+      "position": [-200, 220],
       "parameters": {
         "rule": { "interval": [{ "field": "days", "triggerAtHour": 7, "triggerAtMinute": 0 }] }
       }
+    },
+    {
+      "id": "trg-runnow",
+      "name": "Run now (webhook)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-200, 400],
+      "webhookId": "abab7777-0000-4000-8000-000000000013",
+      "parameters": { "httpMethod": "POST", "path": "aegis-digest-now", "responseMode": "onReceived", "options": {} }
     },
     {
       "id": "http-stats",
@@ -76,6 +85,7 @@
   ],
   "connections": {
     "Every day at 07:00": { "main": [[{ "node": "Fetch stats", "type": "main", "index": 0 }]] },
+    "Run now (webhook)": { "main": [[{ "node": "Fetch stats", "type": "main", "index": 0 }]] },
     "Fetch stats": { "main": [[{ "node": "Fetch incidents", "type": "main", "index": 0 }]] },
     "Fetch incidents": { "main": [[{ "node": "Compose digest markdown", "type": "main", "index": 0 }]] },
     "Compose digest markdown": { "main": [[{ "node": "Store digest", "type": "main", "index": 0 }]] }

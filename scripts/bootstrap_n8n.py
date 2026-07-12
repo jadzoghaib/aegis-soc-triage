@@ -100,7 +100,7 @@ def main() -> int:
         ra = client.post(f"/workflows/{wid}/activate")
         print(f"activate {wid}: {'ok' if ra.status_code < 300 else 'FAILED ' + ra.text[:160]}")
 
-    print(f"\nIngest webhook base: {base}/webhook/aegis-ingest/<source>")
+    print(f"\nIngest webhook: {base}/webhook/aegis-ingest?source=<source>")
     print("Sources: ids | cloud_audit | phishing | endpoint")
     return 0
 
