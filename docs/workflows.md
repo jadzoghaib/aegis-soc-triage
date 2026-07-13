@@ -7,7 +7,7 @@ failure branches, human gates, credentials, idempotency, test cases.
 
 ## aegis/ingest-alert
 
-- **Trigger** — `POST /webhook/aegis-ingest/:source`, source ∈ {ids, cloud_audit, phishing, endpoint}. Responds 200 immediately (`onReceived`); processing is async.
+- **Trigger** — `POST /webhook/aegis-ingest?source=<source>`, source ∈ {ids, cloud_audit, phishing, endpoint} (static path — n8n's production router does not match `:param` segments). Responds 200 immediately (`onReceived`); processing is async.
 - **Happy path** — Normalize + validate by source → Register alert in Aegis → dedupe check → fan out new indicators → `aegis/enrich-indicator` (waits) → `aegis/correlate`.
 - **Validation branch** — missing required fields per source shape, or unknown `:source` → **Dead-letter the reject** (`POST /api/dead-letters` with reason). Nothing is dropped silently.
 - **Failure branches** — app callbacks retry 3× with 2s spacing; if the app is down after retries the execution fails visibly in n8n (the sensor's redelivery is the retry contract, and redelivery is safe — see idempotency).
