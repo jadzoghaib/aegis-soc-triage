@@ -10,8 +10,18 @@ dependencies = [
     "httpx>=0.27",
 ]
 
+[project.optional-dependencies]
+# Alternative analyst surface: a Streamlit mission-control UI that talks to the
+# same FastAPI system of record over HTTP (the static/ UI is the other client).
+#   uv sync --extra ui   &&   uv run aegis-ui
+ui = [
+    "streamlit>=1.40",
+    "streamlit-autorefresh>=1.0",
+]
+
 [project.scripts]
 aegis = "app.cli:main"
+aegis-ui = "app.ui_cli:main"
 
 [build-system]
 requires = ["hatchling"]

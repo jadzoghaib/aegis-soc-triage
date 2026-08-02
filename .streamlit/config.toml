@@ -1,0 +1,15 @@
+# Aegis Streamlit surface — mission-control dark theme, matched to static/styles.css.
+[theme]
+base = "dark"
+primaryColor = "#2dd4bf"
+backgroundColor = "#0b0f14"
+secondaryBackgroundColor = "#11161d"
+textColor = "#d5dde6"
+font = "sans serif"
+
+[server]
+port = 8501
+headless = true
+
+[browser]
+gatherUsageStats = false
