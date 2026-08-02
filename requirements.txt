@@ -1,0 +1,15 @@
+# Dependency list for Streamlit Community Cloud, which installs from
+# requirements.txt rather than pyproject extras.
+#
+# This is the FULL stack: the Streamlit surface *and* the FastAPI system of
+# record it mounts in-process (see streamlit_app/app.py — EMBEDDED transport).
+# Deploying this repo with streamlit_app/app.py as the entry point therefore
+# ships front end and backend together as a single app, with no separate
+# service and no external database.
+#
+# Local development uses pyproject.toml instead:  uv sync --extra ui
+fastapi>=0.115
+python-dotenv>=1.0
+httpx>=0.27
+streamlit>=1.40
+streamlit-autorefresh>=1.0

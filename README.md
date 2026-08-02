@@ -69,28 +69,50 @@ uv run python scripts/bootstrap_n8n.py
 # Option A — classic UI (vanilla JS, served by FastAPI)
 uv run aegis               # http://localhost:8100
 
-# Option B — Streamlit UI (mirrors the same mission-control layout)
+# Option B — Streamlit UI (self-contained: mounts the API in-process)
 uv sync --extra ui         # one-time: install the Streamlit extra
-uv run aegis               # terminal 1: the API + classic UI  (:8100)
-uv run aegis-ui            # terminal 2: the Streamlit surface  (:8501)
+uv run aegis-ui            # http://localhost:8501 — no backend needed
 ```
 
-> The Streamlit UI is a **client of the FastAPI API**, so `uv run aegis` must be
-> running first (or point `AEGIS_API_BASE` at a remote instance).
+> Option B runs the **whole stack in one process**: the FastAPI system of record
+> is mounted in-process, so there is no second server and no port to coordinate.
+> To point it at a *running* backend instead, set `AEGIS_API_BASE=http://localhost:8100`.
 
 ### Two analyst surfaces, one system of record
 
-The FastAPI app owns the ontology and the governed actions; any number of UIs
-can be clients of it over HTTP. Two ship in the repo — **run either, or both at
-once against the same SQLite state.**
+The FastAPI app owns the ontology and the governed actions; the UIs are clients
+of it. Two ship in the repo — **run either, or both at once against the same
+SQLite state.**
 
 | | **Option A — Classic** | **Option B — Streamlit** |
 |---|---|---|
 | Start | `uv run aegis` | `uv sync --extra ui` → `uv run aegis-ui` |
 | URL | http://localhost:8100 | http://localhost:8501 |
-| Stack | vanilla JS, served by FastAPI | Streamlit, calls the app's HTTP API |
-| Serves the API? | **yes** (system of record) | no — needs Option A running |
+| Stack | vanilla JS, served by FastAPI | Streamlit + FastAPI mounted in-process |
+| Needs a separate backend? | it **is** the backend | **no** (or set `AEGIS_API_BASE` to use one) |
 | Live updates | per-region JS polling | per-pane `st.fragment(run_every=…)` |
+| Deployable as one app | no — server + static assets | **yes** — see below |
+
+### Deploy the whole thing to Streamlit Community Cloud
+
+Because Option B mounts FastAPI in-process, the repo deploys as a **single app —
+front end and backend together**, with no separate service and no external
+database:
+
+1. Point Streamlit Community Cloud at this repo, main file **`streamlit_app/app.py`**.
+2. That's it. Dependencies come from `requirements.txt`; on first boot the app
+   seeds its SQLite from the committed `data/demo_seed.db` snapshot (real
+   incidents produced by the n8n pipeline), so the cockpit is populated
+   immediately rather than showing an empty state.
+
+Two honest caveats for the hosted demo:
+
+- **n8n is a separate service by design**, so the ops panel shows *n8n offline*
+  and scenario injection is inert on the hosted copy — the incidents on display
+  are the ones the pipeline really produced, captured in the snapshot. Run
+  locally with `docker compose up -d` to exercise the live pipeline.
+- Streamlit Cloud's filesystem is ephemeral: analyst actions work in-session but
+  reset when the container restarts, which is the right behaviour for a demo.
 
 Both render the same mission-control layout — stats bar, incident queue, ATT&CK
 kill chain, correlation graph, containment approvals, pipeline lineage, and the

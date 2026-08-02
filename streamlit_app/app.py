@@ -1,20 +1,31 @@
 """Aegis — SOC Triage, Streamlit surface.
 
-An alternative analyst UI to static/index.html. Same design contract: this is a
-*client* of the FastAPI system of record — it renders the ontology as linked
-views and issues governed actions over HTTP, while n8n owns the pipeline. Every
-derived fact still traces to the n8n execution that produced it.
+An alternative analyst UI to static/index.html. Same design contract: it renders
+the ontology as linked views and issues governed actions against the FastAPI
+system of record, while n8n owns the pipeline. Every derived fact still traces
+to the n8n execution that produced it.
 
-Run: `aegis` (backend, :8100) then `aegis-ui` (this, :8501).
+Two transports, same API surface:
+
+  EMBEDDED (default) — the FastAPI app is mounted in-process via Starlette's
+      TestClient. No HTTP server, no second process, no port. This is what makes
+      the whole thing deployable to Streamlit Community Cloud as one app:
+      `streamlit run streamlit_app/app.py` is the entire stack.
+  REMOTE — set AEGIS_API_BASE to a running backend (e.g. http://localhost:8100)
+      and every call goes over HTTP instead. Use this to point the UI at the
+      same backend the classic static/ UI is served from.
+
+Run locally: `aegis-ui` (embedded), or `aegis` + AEGIS_API_BASE for remote.
 """
 from __future__ import annotations
 
 import html
 import json
 import os
+import shutil
 from datetime import datetime, timezone
+from pathlib import Path
 
-import httpx
 import streamlit as st
 
 try:
@@ -22,7 +33,8 @@ try:
 except ImportError:  # optional; UI degrades to manual refresh
     st_autorefresh = None
 
-API = os.getenv("AEGIS_API_BASE", "http://localhost:8100").rstrip("/")
+API = (os.getenv("AEGIS_API_BASE") or "").rstrip("/")
+EMBEDDED = not API
 SEV_ORDER = ["low", "medium", "high", "critical"]
 STAGES = ["open", "classified", "routed", "awaiting_containment", "contained", "resolved"]
 
@@ -30,12 +42,43 @@ st.set_page_config(page_title="Aegis — SOC Triage", page_icon="🛡️", layou
                    initial_sidebar_state="collapsed")
 
 # --------------------------------------------------------------------------- #
-# HTTP helpers — thin wrappers over the FastAPI system of record.
+# Transport — embedded FastAPI (default) or remote HTTP.
 # --------------------------------------------------------------------------- #
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@st.cache_resource(show_spinner=False)
+def _embedded_client():
+    """Mount the real FastAPI app in this process.
+
+    On a fresh deploy there is no database yet, so seed it from the committed
+    demo snapshot first — otherwise the cockpit renders an honest but useless
+    empty state. app.db creates data/aegis.db at import time, so the copy has
+    to happen before app.main is imported.
+    """
+    db = ROOT / "data" / "aegis.db"
+    seed = ROOT / "data" / "demo_seed.db"
+    if not db.exists() and seed.exists():
+        db.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(seed, db)
+
+    from fastapi.testclient import TestClient
+    from app.main import app as fastapi_app
+
+    return TestClient(fastapi_app)
+
+
+def _client():
+    if EMBEDDED:
+        return _embedded_client()
+    import httpx
+    return httpx.Client(base_url=API, timeout=15)
+
 
 def api_get(path: str, params: dict | None = None):
     try:
-        r = httpx.get(f"{API}{path}", params=params, timeout=8)
+        r = _client().get(path, params=params)
         r.raise_for_status()
         return r.json()
     except Exception as exc:  # noqa: BLE001 — surface, don't crash the surface
@@ -45,7 +88,7 @@ def api_get(path: str, params: dict | None = None):
 
 def api_post(path: str, body: dict | None = None):
     try:
-        r = httpx.post(f"{API}{path}", json=body or {}, timeout=15)
+        r = _client().post(path, json=body or {})
         r.raise_for_status()
         return r.json()
     except Exception as exc:  # noqa: BLE001
@@ -584,11 +627,16 @@ with st.sidebar:
     st.text_input("Analyst handle (audit log)", key="analyst")
     interval = st.select_slider("Live refresh", options=[0, 3, 5, 10, 15],
                                 value=5, format_func=lambda s: "paused" if s == 0 else f"{s}s")
-    st.caption(f"API: {API}")
+    st.caption("API: embedded (FastAPI in-process)" if EMBEDDED else f"API: {API}")
     if st.button("↻ Refresh now", use_container_width=True):
         st.rerun()
-    st.caption("Second analyst surface. The classic UI stays at "
-               "[localhost:8100](http://localhost:8100).")
+    if EMBEDDED:
+        st.caption("Running the full stack in one process — the FastAPI system of "
+                   "record is mounted here, no separate backend. Set "
+                   "`AEGIS_API_BASE` to point at a running backend instead.")
+    else:
+        st.caption("Second analyst surface. The classic UI stays at "
+                   f"[{API}]({API}).")
 
 # Each pane polls on its own timer via st.fragment(run_every=…) — like the
 # classic UI's per-region setInterval loops, so one pane refreshing never
