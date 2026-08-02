@@ -2,8 +2,8 @@
 # requirements.txt rather than pyproject extras.
 #
 # This is the FULL stack: the Streamlit surface *and* the FastAPI system of
-# record it mounts in-process (see streamlit_app/app.py — EMBEDDED transport).
-# Deploying this repo with streamlit_app/app.py as the entry point therefore
+# record it mounts in-process (see streamlit_app/aegis_cockpit.py — EMBEDDED transport).
+# Deploying this repo with streamlit_app/aegis_cockpit.py as the entry point therefore
 # ships front end and backend together as a single app, with no separate
 # service and no external database.
 #

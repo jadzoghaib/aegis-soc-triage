@@ -99,7 +99,7 @@ Because Option B mounts FastAPI in-process, the repo deploys as a **single app â
 front end and backend together**, with no separate service and no external
 database:
 
-1. Point Streamlit Community Cloud at this repo, main file **`streamlit_app/app.py`**.
+1. Point Streamlit Community Cloud at this repo, main file **`streamlit_app/aegis_cockpit.py`**.
 2. That's it. Dependencies come from `requirements.txt`; on first boot the app
    seeds its SQLite from the committed `data/demo_seed.db` snapshot (real
    incidents produced by the n8n pipeline), so the cockpit is populated
@@ -118,7 +118,7 @@ Both render the same mission-control layout â€” stats bar, incident queue, ATT&C
 kill chain, correlation graph, containment approvals, pipeline lineage, and the
 live Alerts / n8n Ops / Audit / Rejects / Digests rail.
 
-The Streamlit UI (`streamlit_app/app.py`) reads and writes **only** through the
+The Streamlit UI (`streamlit_app/aegis_cockpit.py`) reads and writes **only** through the
 FastAPI endpoints (default `AEGIS_API_BASE=http://localhost:8100`), so SQLite
 stays single-owner. It auto-refreshes each pane independently (sidebar slider:
 3 / 5 / 10 / 15 s or paused), so a refresh never repaints the whole page. Start

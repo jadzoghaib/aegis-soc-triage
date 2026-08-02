@@ -10,7 +10,7 @@ Two transports, same API surface:
   EMBEDDED (default) — the FastAPI app is mounted in-process via Starlette's
       TestClient. No HTTP server, no second process, no port. This is what makes
       the whole thing deployable to Streamlit Community Cloud as one app:
-      `streamlit run streamlit_app/app.py` is the entire stack.
+      `streamlit run streamlit_app/aegis_cockpit.py` is the entire stack.
   REMOTE — set AEGIS_API_BASE to a running backend (e.g. http://localhost:8100)
       and every call goes over HTTP instead. Use this to point the UI at the
       same backend the classic static/ UI is served from.
@@ -22,7 +22,6 @@ from __future__ import annotations
 import html
 import json
 import os
-import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -50,23 +49,24 @@ ROOT = Path(__file__).resolve().parent.parent
 
 @st.cache_resource(show_spinner=False)
 def _embedded_client():
-    """Mount the real FastAPI app in this process.
+    """Client bound to the Aegis API running inside this process.
 
-    On a fresh deploy there is no database yet, so seed it from the committed
-    demo snapshot first — otherwise the cockpit renders an honest but useless
-    empty state. app.db creates data/aegis.db at import time, so the copy has
-    to happen before app.main is imported.
+    Construction lives in app/embedded.py, not here: it has to put the repo
+    root on sys.path before importing the `app` package (Streamlit puts the
+    script's own directory first), and keeping the FastAPI instance out of a
+    Streamlit script stops app-detecting tooling from trying to boot it with
+    uvicorn.
     """
-    db = ROOT / "data" / "aegis.db"
-    seed = ROOT / "data" / "demo_seed.db"
-    if not db.exists() and seed.exists():
-        db.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(seed, db)
+    import sys
+    from pathlib import Path as _Path
 
-    from fastapi.testclient import TestClient
-    from app.main import app as fastapi_app
+    root = str(_Path(__file__).resolve().parent.parent)
+    if root not in sys.path:
+        sys.path.insert(0, root)
 
-    return TestClient(fastapi_app)
+    from app.embedded import build_client
+
+    return build_client()
 
 
 def _client():
