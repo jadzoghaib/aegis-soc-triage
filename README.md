@@ -149,6 +149,56 @@ Without keys, enrichment runs on the offline intel pack. With keys, live verdict
 
 Keys live only in `.env` / container env — never in workflow JSON. The LLM steps (severity second opinion, analyst summary) use `GROQ_API_KEY` and degrade to deterministic templates without it.
 
+## Reproducing everything from zero
+
+Written for the case where the local checkout and **all Docker state are gone**.
+
+```bash
+# 0. (optional) wipe every trace of this project's Docker state
+docker compose down -v                  # container + named volume
+docker rmi n8nio/n8n:2.32.7             # the pinned image
+
+# 1. the code
+git clone https://github.com/jadzoghaib/aegis-soc-triage.git
+cd aegis-soc-triage
+
+# 2. secrets FIRST — compose bakes these into the container at create time.
+#    Starting n8n before .env exists gives it the placeholder token, and every
+#    n8n->app callback then 401s.
+cp .env.example .env
+#    set AEGIS_API_TOKEN (any shared secret); GROQ_API_KEY optional
+
+# 3. n8n (image pinned; docker pulls it automatically)
+docker compose up -d
+#    http://localhost:5678 -> owner setup -> Settings -> n8n API -> create key
+#    -> paste into .env as N8N_API_KEY
+docker compose up -d --force-recreate   # re-inject the edited .env
+
+# 4. workflows + app
+uv sync
+uv run python scripts/bootstrap_n8n.py  # imports + activates the 6 workflows
+uv run aegis                            # http://localhost:8100
+```
+
+Sanity checks, each isolating a different failure:
+
+```bash
+docker ps                                  # aegis-n8n running?
+curl http://localhost:5678/healthz         # n8n up?
+curl http://localhost:8100/api/stats       # app up?
+docker exec aegis-n8n sh -c 'echo $AEGIS_API_TOKEN'   # matches .env?
+```
+
+Then click **Inject scenario** in the UI — alerts should appear within seconds.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| n8n→app calls 401 | container holds the placeholder token (`.env` written after `up`) | `docker compose up -d --force-recreate` |
+| *access to env vars denied* in expressions | `N8N_BLOCK_ENV_ACCESS_IN_NODE` not false | already set in `docker-compose.yml`; recreate the container |
+| n8n can't reach the app on Windows | `localhost` resolves to IPv6 in the container | compose uses `host.docker.internal`; leave `AEGIS_BASE_URL` alone |
+| Parent workflow won't activate | sub-workflows must be published first | re-run `bootstrap_n8n.py` (it activates leaves before parents) |
+| Webhook returns 404 | dynamic `:param` paths don't register | paths are static + `?source=`; re-run the bootstrap |
+
 ## Stack
 
 FastAPI · SQLite (WAL) · vanilla JS mission-control UI + Streamlit surface · n8n (self-hosted, Docker) · Groq Llama-3.3-70b · VirusTotal / AbuseIPDB / OTX APIs
