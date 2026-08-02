@@ -48,25 +48,66 @@ Full specs with failure branches and test cases: [docs/workflows.md](docs/workfl
 Prereqs: Python 3.11+ with [uv](https://docs.astral.sh/uv/), Docker.
 
 ```bash
-# 1. n8n (local Docker) — see .env.example for the variables it needs
-docker compose up -d
+# 1. configure FIRST — docker compose reads .env to inject AEGIS_API_TOKEN and
+#    GROQ_API_KEY into the container. Starting n8n before .env exists gives the
+#    container the placeholder token, and every n8n->app callback then 401s.
+cp .env.example .env
+#    set AEGIS_API_TOKEN to any shared secret (the app and n8n must agree).
 
-# 2. configure
-cp .env.example .env       # then: open n8n at http://localhost:5678, finish owner
-                           # setup, create an API key (Settings -> n8n API), paste
-                           # it into .env as N8N_API_KEY
+# 2. n8n (local Docker, image pinned to the validated version)
+docker compose up -d
+#    open http://localhost:5678, finish owner setup, then create an API key
+#    (Settings -> n8n API) and paste it into .env as N8N_API_KEY.
+#    NOTE: after editing .env, re-inject it:  docker compose up -d --force-recreate
 
 # 3. import + activate the six workflows (idempotent — safe to re-run)
 uv sync
 uv run python scripts/bootstrap_n8n.py
 
-# 4. run the app
+# 4. run the app — pick a UI (both can run at once, against the same data)
+
+# Option A — classic UI (vanilla JS, served by FastAPI)
 uv run aegis               # http://localhost:8100
+
+# Option B — Streamlit UI (mirrors the same mission-control layout)
+uv sync --extra ui         # one-time: install the Streamlit extra
+uv run aegis               # terminal 1: the API + classic UI  (:8100)
+uv run aegis-ui            # terminal 2: the Streamlit surface  (:8501)
 ```
+
+> The Streamlit UI is a **client of the FastAPI API**, so `uv run aegis` must be
+> running first (or point `AEGIS_API_BASE` at a remote instance).
+
+### Two analyst surfaces, one system of record
+
+The FastAPI app owns the ontology and the governed actions; any number of UIs
+can be clients of it over HTTP. Two ship in the repo — **run either, or both at
+once against the same SQLite state.**
+
+| | **Option A — Classic** | **Option B — Streamlit** |
+|---|---|---|
+| Start | `uv run aegis` | `uv sync --extra ui` → `uv run aegis-ui` |
+| URL | http://localhost:8100 | http://localhost:8501 |
+| Stack | vanilla JS, served by FastAPI | Streamlit, calls the app's HTTP API |
+| Serves the API? | **yes** (system of record) | no — needs Option A running |
+| Live updates | per-region JS polling | per-pane `st.fragment(run_every=…)` |
+
+Both render the same mission-control layout — stats bar, incident queue, ATT&CK
+kill chain, correlation graph, containment approvals, pipeline lineage, and the
+live Alerts / n8n Ops / Audit / Rejects / Digests rail.
+
+The Streamlit UI (`streamlit_app/app.py`) reads and writes **only** through the
+FastAPI endpoints (default `AEGIS_API_BASE=http://localhost:8100`), so SQLite
+stays single-owner. It auto-refreshes each pane independently (sidebar slider:
+3 / 5 / 10 / 15 s or paused), so a refresh never repaints the whole page. Start
+`aegis` first, then `aegis-ui` in a second terminal.
 
 ### Demo in 90 seconds
 
-1. Open **http://localhost:8100**, pick `ransomware_precursor`, click **Inject scenario**.
+Works on either surface — **http://localhost:8100** (classic) or
+**http://localhost:8501** (Streamlit); the controls are the same.
+
+1. Open the UI, pick `ransomware_precursor`, and click **Inject scenario**.
 2. Six raw alerts (Suricata + EDR shapes) hit the n8n webhook over ~10s. Watch the incident assemble in the queue — enrichment verdicts, ATT&CK kill chain, severity, queue routing, analyst summary.
 3. The incident goes `awaiting_containment` — open it, review the proposed playbooks (`block_ip 203.0.113.66`, `isolate_host ws-emea-207`…), click **Approve** on one. The toast confirms *n8n workflow resumed* — the paused execution continues, "executes" the action against the simulated enforcement surface, and the indicator flips to `blocked`.
 4. Check the **Pipeline lineage** section: every stage links into the n8n editor's execution view.
@@ -88,4 +129,4 @@ Keys live only in `.env` / container env — never in workflow JSON. The LLM ste
 
 ## Stack
 
-FastAPI · SQLite (WAL) · vanilla JS mission-control UI · n8n (self-hosted, Docker) · Groq Llama-3.3-70b · VirusTotal / AbuseIPDB / OTX APIs
+FastAPI · SQLite (WAL) · vanilla JS mission-control UI + Streamlit surface · n8n (self-hosted, Docker) · Groq Llama-3.3-70b · VirusTotal / AbuseIPDB / OTX APIs
