@@ -2,6 +2,8 @@
 
 **A security operations triage system where the entire pipeline is an inspectable n8n workflow layer — and the product knows it.** Alerts from four heterogeneous sources flow through ingestion, threat-intel enrichment, incident correlation, dual-classifier severity triage, queue routing, and human-gated containment. Every derived fact in the UI — a verdict, a severity, a summary, a blocked IP — links to the exact n8n execution that produced it.
 
+> **🔗 Live demo: [aegis-soc-triage.streamlit.app](https://aegis-soc-triage-ev2stjrshlc4r9r8pwajlq.streamlit.app/)** — the full stack (UI + FastAPI + SQLite) running as one Streamlit app.
+
 ```
   IDS ─┐
 Cloud ─┤   n8n: ingest ──► enrich ──► correlate ──► triage ──► route ─► ticket
