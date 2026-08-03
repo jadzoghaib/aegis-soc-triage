@@ -3,6 +3,8 @@
 **A security operations triage system where the entire pipeline is an inspectable n8n workflow layer — and the product knows it.** Alerts from four heterogeneous sources flow through ingestion, threat-intel enrichment, incident correlation, dual-classifier severity triage, queue routing, and human-gated containment. Every derived fact in the UI — a verdict, a severity, a summary, a blocked IP — links to the exact n8n execution that produced it.
 
 > **🔗 Live demo: [aegis-soc-triage.streamlit.app](https://aegis-soc-triage-ev2stjrshlc4r9r8pwajlq.streamlit.app/)** — the full stack (UI + FastAPI + SQLite) running as one Streamlit app.
+>
+> **📕 Threat manual: [jadzoghaib.github.io/aegis-soc-triage](https://jadzoghaib.github.io/aegis-soc-triage/)** — every technique the demo injects, each with an interactive architecture diagram: click a machine or a connection to see what runs there and what crosses the wire.
 
 ```
   IDS ─┐
@@ -44,6 +46,24 @@ Three integration patterns most portfolio projects never show:
 | `aegis/daily-digest` | Schedule 07:00 **+ on-demand webhook** | Multi-trigger pattern; scheduled aggregation writing a markdown digest back into the product |
 
 Full specs with failure branches and test cases: [docs/workflows.md](docs/workflows.md) · Ontology: [docs/ontology.md](docs/ontology.md) · Lifecycle: [docs/process-map.md](docs/process-map.md)
+
+## What the demo actually injects
+
+The *Inject* button in either UI replays a scripted scenario — a batch of alert payloads POSTed to the
+n8n ingest webhook, exactly as a real IDS, EDR, cloud audit trail or phishing-report button would send
+them. Nothing executes: the payloads are JSON descriptions of activity, and containment writes state
+against a simulated firewall, EDR and identity provider.
+
+Fourteen techniques appear across the four scenarios, spanning the kill chain from reconnaissance to
+exfiltration. Each one is documented in the **[threat manual](https://jadzoghaib.github.io/aegis-soc-triage/threat-manual.html)**:
+what the technique is, how it works at the code and network level, what the payload looks like, why
+Aegis scores it the way it does, and what would make it a false positive — plus an interactive
+architecture diagram where selecting a machine or a connection reveals the code running there or the
+traffic crossing it.
+
+> Demo data is inert by design: addresses come from the RFC 5737 documentation ranges, domains use the
+> reserved `.example` TLD, and the only file hash is the EICAR test string. Attacker techniques are
+> described as mechanism, not as working exploit code.
 
 ## Quick start
 

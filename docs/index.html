@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aegis — documentation</title>
+<meta name="description" content="Documentation for Aegis, an n8n-orchestrated SOC alert triage copilot: threat manual, ontology, pipeline specs and incident lifecycle.">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#EAEEF2; --surface:#FFFFFF; --surface-2:#F3F6F8;
+  --ink:#0E141A; --muted:#55636E; --faint:#7C8A95; --line:#CBD5DD;
+  --accent:#B4530C; --accent-soft:#B4530C14;
+  --serif:Georgia,"Iowan Old Style","Palatino Linotype",Palatino,"Times New Roman",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#0C1116;--surface:#121A21;--surface-2:#0F171D;--ink:#DCE4EA;--muted:#8A9AA6;
+        --faint:#6B7C89;--line:#22303B;--accent:#E8933C;--accent-soft:#E8933C1A}
+}
+:root[data-theme="dark"]{--bg:#0C1116;--surface:#121A21;--surface-2:#0F171D;--ink:#DCE4EA;
+  --muted:#8A9AA6;--faint:#6B7C89;--line:#22303B;--accent:#E8933C;--accent-soft:#E8933C1A}
+:root[data-theme="light"]{--bg:#EAEEF2;--surface:#FFFFFF;--surface-2:#F3F6F8;--ink:#0E141A;
+  --muted:#55636E;--faint:#7C8A95;--line:#CBD5DD;--accent:#B4530C;--accent-soft:#B4530C14}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.6;
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:760px;margin:0 auto;padding:64px 26px 80px}
+.eyebrow{font-family:var(--mono);font-size:10.5px;letter-spacing:.13em;text-transform:uppercase;
+  color:var(--accent);margin-bottom:14px}
+h1{font-family:var(--serif);font-size:clamp(30px,5vw,42px);line-height:1.15;font-weight:400;
+  letter-spacing:-.01em;text-wrap:balance;margin-bottom:14px}
+.lede{font-size:16px;color:var(--muted);max-width:60ch;margin-bottom:38px}
+.rule{height:1px;background:var(--line);margin:0 0 32px}
+ul{list-style:none;display:flex;flex-direction:column;gap:14px}
+a.card{display:block;background:var(--surface);border:1px solid var(--line);border-radius:2px;
+  padding:18px 20px;text-decoration:none;color:inherit;transition:border-color .15s,background .15s}
+a.card:hover,a.card:focus-visible{border-color:var(--accent);background:var(--accent-soft);outline:none}
+a.card h2{font-family:var(--sans);font-size:15px;font-weight:600;margin-bottom:5px;
+  display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
+a.card .tag{font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--faint);font-weight:400}
+a.card p{font-size:13.5px;color:var(--muted);line-height:1.55}
+footer{margin-top:44px;padding-top:22px;border-top:1px solid var(--line);
+  font-family:var(--mono);font-size:11px;color:var(--faint);line-height:1.8}
+footer a{color:var(--accent);text-decoration:none}
+footer a:hover{text-decoration:underline}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="eyebrow">Aegis · documentation</div>
+  <h1>SOC alert triage, orchestrated in n8n</h1>
+  <p class="lede">Aegis ingests security alerts, enriches their indicators, correlates them into
+  incidents, and routes containment through a human approval gate. Every derived fact links back to
+  the n8n execution that produced it. These are the reference documents.</p>
+  <div class="rule"></div>
+
+  <ul>
+    <li><a class="card" href="threat-manual.html">
+      <h2>Threat manual <span class="tag">interactive · 14 techniques</span></h2>
+      <p>Every threat the demo can inject: what it is, how it works on the wire and in code, where
+      that code lives, and which console it runs on — each with a clickable architecture diagram.</p>
+    </a></li>
+    <li><a class="card" href="https://github.com/jadzoghaib/aegis-soc-triage/blob/main/docs/workflows.md">
+      <h2>Pipeline specification <span class="tag">six workflows</span></h2>
+      <p>Node-by-node specs for ingest, enrichment, correlation, triage, containment approval and
+      the digest — including failure branches and test cases.</p>
+    </a></li>
+    <li><a class="card" href="https://github.com/jadzoghaib/aegis-soc-triage/blob/main/docs/ontology.md">
+      <h2>Ontology <span class="tag">system of record</span></h2>
+      <p>The entities the pipeline reasons over — alerts, assets, indicators, incidents, actions —
+      and the relationships that make correlation possible.</p>
+    </a></li>
+    <li><a class="card" href="https://github.com/jadzoghaib/aegis-soc-triage/blob/main/docs/process-map.md">
+      <h2>Incident lifecycle <span class="tag">process map</span></h2>
+      <p>How an incident moves from detection to containment, where humans decide, and what each
+      state transition requires.</p>
+    </a></li>
+  </ul>
+
+  <footer>
+    <a href="https://github.com/jadzoghaib/aegis-soc-triage">Source on GitHub</a> ·
+    <a href="https://aegis-soc-triage-ev2stjrshlc4r9r8pwajlq.streamlit.app/">Live demo</a><br>
+    Demo data only. Documentation addresses (RFC 5737) and <code>.example</code> domains throughout;
+    no working exploit code.
+  </footer>
+</div>
+</body>
+</html>
