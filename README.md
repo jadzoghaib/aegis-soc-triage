@@ -61,6 +61,13 @@ Aegis scores it the way it does, and what would make it a false positive — plu
 architecture diagram where selecting a machine or a connection reveals the code running there or the
 traffic crossing it.
 
+The manual ships **inside the app**, not just alongside it (`docs/threat-manual.html`, a single
+self-contained page). Switch to it from the sidebar, or open an incident and hit **Threat manual ↗**
+next to its alerts table — that deep-links to the exact rule that fired, so the alert in the queue and
+the explanation of how the technique works are one click apart. The same page is published on GitHub
+Pages, and reads `#RULE_NAME` from the URL, so [.../threat-manual.html#S3_EXFIL_EXTERNAL](https://jadzoghaib.github.io/aegis-soc-triage/threat-manual.html#S3_EXFIL_EXTERNAL)
+opens straight on that technique.
+
 > Demo data is inert by design: addresses come from the RFC 5737 documentation ranges, domains use the
 > reserved `.example` TLD, and the only file hash is the EICAR test string. Attacker techniques are
 > described as mechanism, not as working exploit code.

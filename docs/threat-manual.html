@@ -1338,7 +1338,25 @@ const SCEN = {
   noise_and_edges:"Noise &amp; boundary cases"
 };
 
-let current = T[0].id, filter = "";
+
+/* A caller — the Aegis cockpit, a README link — can open this manual directly on
+   one technique with #SSH_BRUTE_FORCE. Unknown or absent hash falls back to the
+   first threat. */
+function threatFromHash(){
+  try {
+    const want = decodeURIComponent((location.hash || "").replace(/^#/, "")).toUpperCase();
+    return T.some(t => t.id === want) ? want : null;
+  } catch (e) { return null; }
+}
+let current = threatFromHash() || T[0].id, filter = "";
+function syncHash(){
+  /* about:srcdoc (Streamlit's components.html) can reject history writes */
+  try { history.replaceState(null, "", "#" + current); } catch (e) {}
+}
+window.addEventListener("hashchange", () => {
+  const want = threatFromHash();
+  if (want && want !== current) { current = want; selKey = null; renderNav(); renderPage(); }
+});
 const navEl = document.getElementById("nav"), pageEl = document.getElementById("page");
 
 function visible(){
@@ -1443,6 +1461,7 @@ function renderPage(){
     </div>
   </article>`;
 
+  syncHash();
   renderDiagram(t.id);
 
   const prev = document.getElementById("prev"), next = document.getElementById("next");

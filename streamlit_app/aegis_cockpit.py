@@ -279,6 +279,34 @@ def render_injector():
 
 
 # --------------------------------------------------------------------------- #
+# Threat manual — the reference for what the injector actually sends.
+# --------------------------------------------------------------------------- #
+
+MANUAL_PATH = ROOT / "docs" / "threat-manual.html"
+
+
+def render_manual():
+    """The threat manual, served inside the app rather than linked away from it.
+
+    docs/threat-manual.html is a self-contained page — no network, no assets — so
+    it drops straight into a component iframe. It reads `#RULE_NAME` on load,
+    which is what lets the queue link a specific alert to its own page.
+    """
+    if not MANUAL_PATH.exists():
+        st.warning("docs/threat-manual.html is missing from this checkout.")
+        return
+    import streamlit.components.v1 as components
+
+    want = st.session_state.get("manual_threat") or ""
+    doc = MANUAL_PATH.read_text(encoding="utf-8")
+    if want:
+        # The iframe has no address bar to carry a fragment, so seed it directly.
+        doc = doc.replace("<script>",
+                          f"<script>location.hash={json.dumps(want)};</script>\n<script>", 1)
+    components.html(doc, height=1500, scrolling=True)
+
+
+# --------------------------------------------------------------------------- #
 # Column 1 — incident queue.
 # --------------------------------------------------------------------------- #
 
@@ -451,6 +479,22 @@ def render_detail():
     st.markdown(f'<table class="aeg"><tr><th>observed</th><th>source</th><th>rule</th><th>asset</th><th>title</th></tr>{rows}</table>',
                 unsafe_allow_html=True)
 
+    # Every rule that fired here is documented — jump straight to its page.
+    fired = sorted({a["rule_name"] for a in d["alerts"] if a.get("rule_name")})
+    if fired:
+        m1, m2 = st.columns([3, 1])
+        with m1:
+            rule = st.selectbox("rule", fired, label_visibility="collapsed",
+                                key=f"manual_pick_{d['incident']['id']}")
+        with m2:
+            if st.button("Threat manual ↗", use_container_width=True,
+                         key=f"manual_go_{d['incident']['id']}"):
+                # This runs inside a fragment, and `view` is a widget key that has
+                # already been instantiated this run — so record the intent and let
+                # the next full run apply it before the radio is built.
+                st.session_state["_goto_view"] = ("Threat manual", rule)
+                st.rerun(scope="app")
+
     # indicators table
     st.markdown(f'<div class="sec-h">Indicators ({len(d["indicators"])})</div>', unsafe_allow_html=True)
     irows = []
@@ -622,8 +666,18 @@ def render_rail():
 # --------------------------------------------------------------------------- #
 # Sidebar controls.
 # --------------------------------------------------------------------------- #
+# Apply any pending view switch *before* the radio is instantiated — Streamlit
+# refuses writes to a widget's key once that widget exists for the current run.
+_goto = st.session_state.pop("_goto_view", None)
+if _goto:
+    st.session_state["view"], st.session_state["manual_threat"] = _goto
+
 with st.sidebar:
     st.markdown("### Aegis surface")
+    st.radio("View", ["Cockpit", "Threat manual"], key="view", horizontal=True,
+             label_visibility="collapsed")
+    st.caption("The manual documents every technique the injector can send.")
+    st.divider()
     st.text_input("Analyst handle (audit log)", key="analyst")
     interval = st.select_slider("Live refresh", options=[0, 3, 5, 10, 15],
                                 value=5, format_func=lambda s: "paused" if s == 0 else f"{s}s")
@@ -650,6 +704,18 @@ rail_frag = st.fragment(run_every=REFRESH)(render_rail)
 # --------------------------------------------------------------------------- #
 # Page.
 # --------------------------------------------------------------------------- #
+if st.session_state.get("view") == "Threat manual":
+    head_l, head_r = st.columns([4, 1])
+    with head_l:
+        st.markdown('<div class="colhead">Threat manual — every technique the injector can send</div>',
+                    unsafe_allow_html=True)
+    with head_r:
+        if st.button("← Back to cockpit", use_container_width=True):
+            st.session_state["_goto_view"] = ("Cockpit", "")
+            st.rerun()
+    render_manual()
+    st.stop()
+
 top_l, top_r = st.columns([3, 1.35])
 with top_l:
     stats_frag()
