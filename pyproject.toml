@@ -19,6 +19,8 @@ ui = [
     "streamlit-autorefresh>=1.0",
 ]
 
+dev = ["pytest"]
+
 [project.scripts]
 aegis = "app.cli:main"
 aegis-ui = "app.ui_cli:main"

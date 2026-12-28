@@ -9,7 +9,9 @@ Every mutating callback from n8n carries `workflow` + `execution_id`, stored on
 the object and in the audit log — that is what the UI's lineage panel renders.
 """
 import json
+import logging
 import os
+import secrets
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -28,7 +30,11 @@ DATA = ROOT / "data"
 INTEL_PACK = json.loads((DATA / "intel_pack.json").read_text(encoding="utf-8"))
 ATTACK_MAP = json.loads((DATA / "attack_map.json").read_text(encoding="utf-8"))
 
-AEGIS_API_TOKEN = os.getenv("AEGIS_API_TOKEN", "change-me-shared-secret")
+EXAMPLE_TOKEN = "change-me-shared-secret"
+AEGIS_API_TOKEN = os.getenv("AEGIS_API_TOKEN") or EXAMPLE_TOKEN
+if AEGIS_API_TOKEN == EXAMPLE_TOKEN:
+    logging.getLogger("uvicorn.error").warning(
+        "AEGIS_API_TOKEN is not set or still the public example. Set your own in .env.")
 
 SEVERITY_ORDER = ["low", "medium", "high", "critical"]
 
@@ -38,12 +44,34 @@ app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 def require_token(x_aegis_token: str = Header(default="")) -> None:
     """Shared-secret gate for pipeline callbacks (n8n -> app)."""
-    if x_aegis_token != AEGIS_API_TOKEN:
+    if not secrets.compare_digest(x_aegis_token.encode(), AEGIS_API_TOKEN.encode()):
         raise HTTPException(401, "bad or missing X-Aegis-Token")
 
 
 def prov(body: dict) -> tuple[str | None, str | None]:
     return body.get("workflow"), body.get("execution_id")
+
+
+def need_incident(incident_id: int) -> dict:
+    incident = db.query_one("SELECT * FROM incidents WHERE id = ?", (incident_id,))
+    if not incident:
+        raise HTTPException(404, "unknown incident")
+    return incident
+
+
+def settle_incident(incident_id: int) -> None:
+    """Once no containment decision or action is open any more, the incident is contained
+    if something was carried out, and back in its queue if not. An incident that an analyst
+    has closed stays closed."""
+    db.execute(
+        """
+        UPDATE incidents SET updated_at = datetime('now'), status = CASE WHEN EXISTS (
+            SELECT 1 FROM playbook_runs WHERE incident_id = incidents.id AND status = 'executed')
+            THEN 'contained' ELSE 'routed' END
+        WHERE id = ? AND status = 'awaiting_containment' AND NOT EXISTS (
+            SELECT 1 FROM playbook_runs WHERE incident_id = incidents.id
+            AND status IN ('awaiting_approval', 'approved'))
+        """, (incident_id,))
 
 
 @app.get("/")
@@ -56,7 +84,15 @@ def index():
 # Pipeline callbacks (n8n -> app). All token-gated, all idempotent-friendly.
 # ---------------------------------------------------------------------------
 
+def is_fresh(indicator_id: int) -> bool:
+    """Were the threat intel verdicts fetched in the last 24 hours?"""
+    return db.query_one(
+        "SELECT id FROM indicators WHERE id = ? AND enriched_at > datetime('now', '-24 hours')",
+        (indicator_id,)) is not None
+
+
 @app.post("/api/alerts", dependencies=[Depends(require_token)])
+@db.locked
 def register_alert(body: dict):
     """Register a normalized alert. Idempotent on alert_uid: a redelivered
     webhook returns the existing row with duplicate=true and creates nothing."""
@@ -101,7 +137,7 @@ def register_alert(body: dict):
         db.execute("INSERT OR IGNORE INTO alert_indicators (alert_id, indicator_id, role) VALUES (?, ?, ?)",
                    (alert_id, ind_id, ind.get("role", "observable")))
         indicators_out.append(row)
-        if row["enriched_at"] is None:
+        if not is_fresh(row["id"]):
             needs_enrichment.append({"id": ind_id, "value": row["value"], "type": row["type"]})
 
     db.log_event("alert.received", "alert", alert_id, "n8n",
@@ -131,10 +167,7 @@ def indicator_lookup(value: str, type: str):
     row = db.query_one("SELECT * FROM indicators WHERE value = ? AND type = ?", (value, type))
     if not row:
         raise HTTPException(404, "unknown indicator")
-    fresh = db.query_one(
-        "SELECT id FROM indicators WHERE id = ? AND enriched_at > datetime('now', '-24 hours')",
-        (row["id"],)) is not None
-    return {"indicator": row, "fresh": fresh}
+    return {"indicator": row, "fresh": is_fresh(row["id"])}
 
 
 @app.get("/api/intel/offline", dependencies=[Depends(require_token)])
@@ -215,6 +248,7 @@ def correlation_context(alert_id: int):
 
 
 @app.post("/api/incidents", dependencies=[Depends(require_token)])
+@db.locked
 def create_incident(body: dict):
     workflow, execution_id = prov(body)
     key = db.next_key("INC", "incidents", "incident_key")
@@ -235,8 +269,7 @@ def create_incident(body: dict):
 @app.post("/api/incidents/{incident_id}/attach", dependencies=[Depends(require_token)])
 def attach_alert(incident_id: int, body: dict):
     workflow, execution_id = prov(body)
-    if not db.query_one("SELECT id FROM incidents WHERE id = ?", (incident_id,)):
-        raise HTTPException(404, "unknown incident")
+    need_incident(incident_id)
     db.execute("UPDATE alerts SET incident_id = ?, status = 'correlated' WHERE id = ?",
                (incident_id, body["alert_id"]))
     db.execute("UPDATE incidents SET updated_at = datetime('now') WHERE id = ?", (incident_id,))
@@ -249,9 +282,7 @@ def attach_alert(incident_id: int, body: dict):
 def triage_context(incident_id: int):
     """Raw material for the triage workflow: alerts, enriched indicators, asset
     criticality, and the deterministic rule->ATT&CK map for the rules involved."""
-    incident = db.query_one("SELECT * FROM incidents WHERE id = ?", (incident_id,))
-    if not incident:
-        raise HTTPException(404, "unknown incident")
+    incident = need_incident(incident_id)
     alerts = db.query("SELECT * FROM alerts WHERE incident_id = ?", (incident_id,))
     alert_ids = [a["id"] for a in alerts] or [-1]
     qmarks = ",".join("?" * len(alert_ids))
@@ -273,11 +304,11 @@ def triage_context(incident_id: int):
 @app.post("/api/incidents/{incident_id}/classification", dependencies=[Depends(require_token)])
 def store_classification(incident_id: int, body: dict):
     workflow, execution_id = prov(body)
-    if not db.query_one("SELECT id FROM incidents WHERE id = ?", (incident_id,)):
-        raise HTTPException(404, "unknown incident")
+    need_incident(incident_id)
     db.execute(
         "UPDATE incidents SET rule_severity = ?, llm_severity = ?, final_severity = ?, "
-        "disagreement = ?, status = 'classified', updated_at = datetime('now'), "
+        "disagreement = ?, updated_at = datetime('now'), status = CASE "
+        "WHEN status IN ('resolved', 'false_positive') THEN status ELSE 'classified' END, "
         "triage_execution_id = ? WHERE id = ?",
         (body.get("rule_severity"), body.get("llm_severity"), body.get("final_severity"),
          1 if body.get("disagreement") else 0, execution_id, incident_id),
@@ -299,8 +330,16 @@ def store_classification(incident_id: int, body: dict):
 @app.post("/api/incidents/{incident_id}/route", dependencies=[Depends(require_token)])
 def route_incident(incident_id: int, body: dict):
     workflow, execution_id = prov(body)
-    db.execute("UPDATE incidents SET queue = ?, status = 'routed', updated_at = datetime('now') WHERE id = ?",
-               (body.get("queue", "soc-l1"), incident_id))
+    need_incident(incident_id)
+    db.execute(
+        """
+        UPDATE incidents SET queue = ?, updated_at = datetime('now'), status = CASE
+            WHEN status IN ('resolved', 'false_positive') THEN status
+            WHEN EXISTS (SELECT 1 FROM playbook_runs WHERE incident_id = incidents.id
+                         AND status IN ('awaiting_approval', 'approved')) THEN 'awaiting_containment'
+            ELSE 'routed' END
+        WHERE id = ?
+        """, (body.get("queue", "soc-l1"), incident_id))
     db.log_event("incident.routed", "incident", incident_id, "n8n",
                  {"queue": body.get("queue"), "reason": body.get("reason")}, workflow, execution_id)
     return {"incident_id": incident_id, "queue": body.get("queue")}
@@ -309,6 +348,7 @@ def route_incident(incident_id: int, body: dict):
 @app.post("/api/incidents/{incident_id}/summary", dependencies=[Depends(require_token)])
 def store_summary(incident_id: int, body: dict):
     workflow, execution_id = prov(body)
+    need_incident(incident_id)
     db.execute("UPDATE incidents SET summary_md = ?, summary_execution_id = ?, "
                "updated_at = datetime('now') WHERE id = ?",
                (body.get("summary_md", ""), execution_id, incident_id))
@@ -318,8 +358,10 @@ def store_summary(incident_id: int, body: dict):
 
 
 @app.post("/api/tickets", dependencies=[Depends(require_token)])
+@db.locked
 def open_ticket(body: dict):
     workflow, execution_id = prov(body)
+    need_incident(body["incident_id"])
     existing = db.query_one("SELECT * FROM tickets WHERE incident_id = ?", (body["incident_id"],))
     if existing:
         return {**existing, "duplicate": True}
@@ -340,6 +382,7 @@ def propose_playbook(body: dict):
     """A containment proposal from the pipeline. Stays awaiting_approval until an
     analyst decides in the UI; the decision resumes the paused n8n execution."""
     workflow, execution_id = prov(body)
+    need_incident(body["incident_id"])
     run_id = db.execute(
         "INSERT INTO playbook_runs (incident_id, playbook, target, rationale, resume_url, workflow, execution_id) "
         "VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -355,19 +398,24 @@ def propose_playbook(body: dict):
 
 
 @app.post("/api/playbook-runs/{run_id}/result", dependencies=[Depends(require_token)])
+@db.locked
 def playbook_result(run_id: int, body: dict):
     workflow, execution_id = prov(body)
     status = body.get("status", "executed")
-    db.execute("UPDATE playbook_runs SET status = ?, executed_at = datetime('now'), action_log = ? WHERE id = ?",
-               (status, json.dumps(body.get("action_log"), ensure_ascii=False), run_id))
+    if status not in ("executed", "failed", "expired"):
+        raise HTTPException(422, "status must be executed|failed|expired")
     run = db.query_one("SELECT * FROM playbook_runs WHERE id = ?", (run_id,))
-    if run and status == "executed":
-        open_runs = db.query_one(
-            "SELECT COUNT(*) AS n FROM playbook_runs WHERE incident_id = ? "
-            "AND status IN ('awaiting_approval','approved')", (run["incident_id"],))
-        if open_runs["n"] == 0:
-            db.execute("UPDATE incidents SET status = 'contained', updated_at = datetime('now') WHERE id = ?",
-                       (run["incident_id"],))
+    if not run:
+        raise HTTPException(404, "unknown playbook run")
+    if status == "expired" and run["status"] not in ("awaiting_approval", "approved"):
+        # The approval window ran out in n8n after the decision was already recorded here
+        return {"id": run_id, "status": run["status"], "ignored": True}
+    if status != "expired" and run["status"] != "approved":
+        raise HTTPException(409, f"run is {run['status']}, not approved")
+    db.execute("UPDATE playbook_runs SET status = ?, action_log = ?, "
+               "executed_at = CASE WHEN ? = 'executed' THEN datetime('now') END WHERE id = ?",
+               (status, json.dumps(body.get("action_log"), ensure_ascii=False), status, run_id))
+    settle_incident(run["incident_id"])
     db.log_event(f"playbook.{status}", "playbook_run", run_id, "n8n",
                  {"action_log": body.get("action_log")}, workflow, execution_id)
     return {"id": run_id, "status": status}
@@ -377,26 +425,29 @@ def playbook_result(run_id: int, body: dict):
 def execute_containment(action: str, body: dict):
     """Simulated enforcement surface (stand-ins for firewall/EDR/IdP APIs).
     State flips are visible in the UI: blocked indicators, isolated hosts,
-    disabled accounts."""
+    disabled accounts. Only runs what an analyst has approved for this target."""
     workflow, execution_id = prov(body)
     target = body.get("target", "")
+    if action not in ("block_ip", "isolate_host", "disable_account", "purge_mailbox"):
+        raise HTTPException(422, f"unknown containment action {action}")
+    if not db.query_one("SELECT id FROM playbook_runs WHERE playbook = ? AND target = ? "
+                        "AND status = 'approved'", (action, target)):
+        raise HTTPException(409, f"no approved {action} for {target}")
     if action == "block_ip":
         row = db.query_one("SELECT * FROM indicators WHERE value = ? AND type = 'ip'", (target,))
         if not row:
             raise HTTPException(404, f"unknown ip indicator {target}")
         db.execute("UPDATE indicators SET blocked = 1 WHERE id = ?", (row["id"],))
         detail = {"system": "sim-firewall", "action": "deny-all", "ip": target}
-    elif action in ("isolate_host", "disable_account", "purge_mailbox"):
+    else:
         row = db.query_one("SELECT * FROM assets WHERE identifier = ?", (target,))
         if not row:
             raise HTTPException(404, f"unknown asset {target}")
-        col = {"isolate_host": "isolated", "disable_account": "disabled",
-               "purge_mailbox": "isolated"}[action]
-        db.execute(f"UPDATE assets SET {col} = 1 WHERE id = ?", (row["id"],))
+        col = {"isolate_host": "isolated", "disable_account": "disabled"}.get(action)
+        if col:    # purging a mailbox removes the message, the mailbox itself stays in use
+            db.execute(f"UPDATE assets SET {col} = 1 WHERE id = ?", (row["id"],))
         detail = {"system": {"isolate_host": "sim-edr", "disable_account": "sim-idp",
                              "purge_mailbox": "sim-mail"}[action], "target": target}
-    else:
-        raise HTTPException(422, f"unknown containment action {action}")
     db.log_event(f"containment.{action}", "containment", None, "n8n",
                  {**detail}, workflow, execution_id)
     return {"action": action, "target": target, "result": "applied", "detail": detail}
@@ -434,9 +485,7 @@ def list_incidents(status: str | None = None, severity: str | None = None,
 
 @app.get("/api/incidents/{incident_id}")
 def incident_detail(incident_id: int):
-    incident = db.query_one("SELECT * FROM incidents WHERE id = ?", (incident_id,))
-    if not incident:
-        raise HTTPException(404, "unknown incident")
+    incident = need_incident(incident_id)
     alerts = db.query("SELECT a.*, s.identifier AS asset_identifier, s.criticality AS asset_criticality, "
                       "s.kind AS asset_kind "
                       "FROM alerts a LEFT JOIN assets s ON s.id = a.asset_id "
@@ -478,7 +527,7 @@ def alert_feed(limit: int = 50):
         "SELECT a.*, s.identifier AS asset_identifier, i.incident_key "
         "FROM alerts a LEFT JOIN assets s ON s.id = a.asset_id "
         "LEFT JOIN incidents i ON i.id = a.incident_id "
-        "ORDER BY a.received_at DESC LIMIT ?", (min(limit, 200),))
+        "ORDER BY a.received_at DESC LIMIT ?", (max(1, min(limit, 200)),))
 
 
 @app.get("/api/assets")
@@ -498,7 +547,7 @@ def list_digests():
 
 @app.get("/api/events")
 def list_events(limit: int = 150):
-    events = db.query("SELECT * FROM events ORDER BY at DESC, id DESC LIMIT ?", (min(limit, 500),))
+    events = db.query("SELECT * FROM events ORDER BY at DESC, id DESC LIMIT ?", (max(1, min(limit, 500)),))
     for e in events:
         e["detail"] = json.loads(e["detail"]) if e["detail"] else None
     return events
@@ -524,25 +573,31 @@ def stats():
     }
 
 
-@app.post("/api/playbook-runs/{run_id}/decision")
-def decide_playbook(run_id: int, body: dict):
-    """Analyst approves/denies containment. The decision is POSTed to the n8n
-    Wait-node resume URL — the paused pipeline continues with the verdict."""
+@db.locked
+def record_decision(run_id: int, new_status: str, actor: str) -> dict:
     run = db.query_one("SELECT * FROM playbook_runs WHERE id = ?", (run_id,))
     if not run:
         raise HTTPException(404, "unknown playbook run")
     if run["status"] != "awaiting_approval":
         raise HTTPException(409, f"run is {run['status']}, not awaiting_approval")
-    decision = body.get("decision")
-    if decision not in ("approve", "deny"):
-        raise HTTPException(422, "decision must be approve|deny")
-    actor = body.get("decided_by") or "analyst"
-
-    new_status = "approved" if decision == "approve" else "denied"
     db.execute("UPDATE playbook_runs SET status = ?, decided_at = datetime('now'), decided_by = ? WHERE id = ?",
                (new_status, actor, run_id))
     db.log_event(f"playbook.{new_status}", "playbook_run", run_id, actor,
                  {"playbook": run["playbook"], "target": run["target"]})
+    settle_incident(run["incident_id"])
+    return run
+
+
+@app.post("/api/playbook-runs/{run_id}/decision")
+def decide_playbook(run_id: int, body: dict):
+    """Analyst approves/denies containment. The decision is POSTed to the n8n
+    Wait-node resume URL — the paused pipeline continues with the verdict."""
+    decision = body.get("decision")
+    if decision not in ("approve", "deny"):
+        raise HTTPException(422, "decision must be approve|deny")
+    actor = body.get("decided_by") or "analyst"
+    new_status = "approved" if decision == "approve" else "denied"
+    run = record_decision(run_id, new_status, actor)
 
     resumed, detail = (False, "no resume_url stored")
     if run["resume_url"]:
@@ -563,6 +618,7 @@ def set_incident_status(incident_id: int, body: dict):
     if new_status not in ("resolved", "false_positive"):
         raise HTTPException(422, "status must be resolved|false_positive")
     actor = body.get("actor") or "analyst"
+    need_incident(incident_id)
     db.execute("UPDATE incidents SET status = ?, resolved_at = datetime('now'), "
                "updated_at = datetime('now') WHERE id = ?", (new_status, incident_id))
     db.log_event(f"incident.{new_status}", "incident", incident_id, actor,

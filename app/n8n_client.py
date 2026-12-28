@@ -35,7 +35,7 @@ def list_workflows() -> list[dict]:
 def list_executions(workflow_id: str | None = None, limit: int = 30) -> list[dict]:
     # n8n's /executions list omits the workflow name, so resolve it from /workflows.
     names = {w["id"]: w["name"] for w in list_workflows()}
-    params: dict = {"limit": min(limit, 100)}
+    params: dict = {"limit": max(1, min(limit, 100))}
     if workflow_id:
         params["workflowId"] = workflow_id
     with _client() as c:

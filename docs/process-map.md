@@ -39,8 +39,10 @@
 - Alerts are **idempotent on `alert_uid`** — a redelivered webhook logs
   `alert.duplicate_delivery` and changes nothing.
 - An incident reaches `contained` only when **no playbook runs remain open**
-  (awaiting approval or approved-but-unexecuted).
+  (awaiting approval or approved-but-unexecuted) and at least one was executed.
+  If all of them were denied, failed or expired, it goes back to `routed`.
+- Containment only runs for a target an analyst has approved.
 - `resolved` and `false_positive` are terminal and analyst-only — the pipeline
-  never closes an incident by itself.
+  never closes an incident by itself, and never reopens one.
 - Every transition is an audit event with actor and (for pipeline transitions)
   n8n execution id.

@@ -45,7 +45,7 @@ failure branches, human gates, credentials, idempotency, test cases.
 - **Happy path** — fetch incident graph → propose actions (hot IPs → block_ip; compromised endpoints → isolate_host; phished mailboxes → purge_mailbox; credential-attacked users → disable_account), skipping already-proposed pairs → per action: create PlaybookRun with `$execution.resumeUrl` → **Wait (webhook resume, 12h limit)** → decision: approve → execute against enforcement endpoint → report `executed`; deny → recorded by app; timeout → report `expired`.
 - **Human gate** — every action individually; analyst handle recorded; UI button POSTs to the resume URL.
 - **Failure branches** — execute endpoint: retry 2× then error output → report `failed` (run never stays limbo).
-- **Idempotency** — re-invocation proposes only actions not already awaiting/approved/executed.
+- **Idempotency** — re-invocation proposes only actions not already awaiting/approved/executed/denied.
 - **Test cases** — approve → asset/indicator state flips; deny → no execution; 12h timeout → expired; duplicate containment run → zero new proposals.
 
 ## aegis/daily-digest

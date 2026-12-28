@@ -9,7 +9,7 @@ provenance (workflow name + n8n execution id).
 | Object | Key properties | Links | Lifecycle | Written by |
 |---|---|---|---|---|
 | **Alert** | `alert_uid` (dedupe key), `source`, `rule_name`, `severity_hint` (untrusted), `raw`, `observed_at` | → Asset (0..1), → Indicators (0..n), → Incident (0..1) | `received → enriched → correlated` | `aegis/ingest-alert` |
-| **Indicator** | `value`, `type` (ip/domain/hash/email/url), `reputation` 0–100, `verdicts` (per-source JSON), `blocked` | ← Alerts (n..m via role: src_ip, sender, attachment…) | unenriched → enriched (24h freshness) | `aegis/enrich-indicator` |
+| **Indicator** | `value`, `type` (ip/domain/hash/email/url), `reputation` 0–100, `verdicts` (per-source JSON), `blocked` | ← Alerts (n..m via role: src_ip, sender, attachment…) | unenriched → enriched (looked up again after 24h) | `aegis/enrich-indicator` |
 | **Asset** | `identifier`, `kind` (server/workstation/user/service/mailbox), `zone`, `criticality` 1–5, `isolated`, `disabled` | ← Alerts | containment flags flip via governed actions | seeded inventory |
 | **Incident** | `incident_key` (INC-YYYY-NNNN), `rule_severity`, `llm_severity`, `final_severity`, `disagreement`, `queue`, `summary_md`, `correlation_basis` | → Alerts (1..n), → Techniques, → Tickets, → PlaybookRuns | see [process-map.md](process-map.md) | `aegis/correlate`, `aegis/triage-incident` |
 | **TechniqueMapping** | `technique_id` (MITRE ATT&CK), `tactic`, `confidence`, `source` (**rule** or **llm** — kept separate) | ← Incident | — | `aegis/triage-incident` |
