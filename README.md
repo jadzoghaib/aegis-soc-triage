@@ -81,7 +81,7 @@ Prereqs: Python 3.11+ with [uv](https://docs.astral.sh/uv/), Docker.
 #    GROQ_API_KEY into the container. Starting n8n before .env exists gives the
 #    container the placeholder token, and every n8n->app callback then 401s.
 cp .env.example .env
-#    set AEGIS_API_TOKEN to any shared secret (the app and n8n must agree).
+#    set AEGIS_API_TOKEN to your own secret, not the example (the app and n8n must agree).
 
 # 2. n8n (local Docker, image pinned to the validated version)
 docker compose up -d
@@ -227,6 +227,16 @@ Then click **Inject scenario** in the UI — alerts should appear within seconds
 | n8n can't reach the app on Windows | `localhost` resolves to IPv6 in the container | compose uses `host.docker.internal`; leave `AEGIS_BASE_URL` alone |
 | Parent workflow won't activate | sub-workflows must be published first | re-run `bootstrap_n8n.py` (it activates leaves before parents) |
 | Webhook returns 404 | dynamic `:param` paths don't register | paths are static + `?source=`; re-run the bootstrap |
+
+## Tests and limits
+
+```bash
+uv run --extra dev pytest        # the app: approvals, duplicates, threat intel refresh
+node --test tests/workflows.test.mjs   # the code inside the n8n workflows
+```
+
+- The analyst screen has no login. Run it on your own machine or behind something that has one.
+- After changing a file in `n8n/workflows/`, run `scripts/bootstrap_n8n.py` again to update n8n.
 
 ## Stack
 

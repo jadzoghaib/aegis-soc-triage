@@ -1,3 +1,4 @@
+import functools
 import json
 import os
 import sqlite3
@@ -5,10 +6,10 @@ import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = ROOT / "data" / "aegis.db"
+DB_PATH = Path(os.getenv("AEGIS_DB") or ROOT / "data" / "aegis.db")
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 _conn: sqlite3.Connection | None = None
 
 
@@ -21,6 +22,16 @@ def get_conn() -> sqlite3.Connection:
         _conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
         _seed_assets(_conn)
     return _conn
+
+
+def locked(handler):
+    """Run a request handler as one step, so that two requests at the same time
+    cannot both find "nothing there yet" and create the same thing twice."""
+    @functools.wraps(handler)
+    def wrapper(*args, **kwargs):
+        with _lock:
+            return handler(*args, **kwargs)
+    return wrapper
 
 
 def query(sql: str, params: tuple = ()) -> list[dict]:
@@ -68,11 +79,10 @@ def _seed_assets(conn: sqlite3.Connection) -> None:
 
 
 def next_key(prefix: str, table: str, column: str) -> str:
-    """Human-readable sequential keys: INC-2026-0001, TKT-2026-0001."""
+    """Human-readable sequential keys: INC-2026-0001, TKT-2026-0001.
+    Call it from a @locked handler that also inserts the row."""
     from datetime import date
-    year = date.today().year
-    with _lock:
-        n = get_conn().execute(
-            f"SELECT COUNT(*) FROM {table} WHERE {column} LIKE ?", (f"{prefix}-{year}-%",)
-        ).fetchone()[0]
-    return f"{prefix}-{year}-{n + 1:04d}"
+    start = f"{prefix}-{date.today().year}-"
+    last = query_one(f"SELECT MAX(CAST(substr({column}, ?) AS INTEGER)) AS n FROM {table} "
+                     f"WHERE {column} LIKE ?", (len(start) + 1, start + "%"))["n"]
+    return f"{start}{(last or 0) + 1:04d}"
